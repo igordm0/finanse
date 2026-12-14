@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>Finanse</title>
+  <meta name="theme-color" content="#0e1116">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Finanse">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Ekran ładowania -->
+  <div id="splash" class="splash">
+    <div class="logo-badge">zł</div>
+    <div class="spinner"></div>
+  </div>
+
+  <!-- Ekran logowania -->
+  <section id="login" class="login hidden">
+    <div class="logo-badge big">zł</div>
+    <h1>Finanse</h1>
+    <p class="muted">Twój prywatny tracker wydatków</p>
+    <button id="btn-login" class="btn btn-google">
+      <svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.2-.1-2.3-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2c-2 1.5-4.5 2.4-7.2 2.4-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.2-.1-2.3-.4-3.5z"/></svg>
+      Zaloguj przez Google
+    </button>
+    <p id="login-error" class="error hidden"></p>
+  </section>
+
+  <!-- Aplikacja -->
+  <div id="app" class="app hidden">
+    <header class="topbar">
+      <button class="icon-btn" id="prev-month" aria-label="Poprzedni miesiąc">‹</button>
+      <button class="month-label" id="month-label">—</button>
+      <button class="icon-btn" id="next-month" aria-label="Następny miesiąc">›</button>
+    </header>
+
+    <main id="view" class="view"></main>
+
+    <nav class="tabbar">
+      <button class="tab active" data-view="home"><span>🏠</span>Start</button>
+      <button class="tab" data-view="history"><span>📜</span>Historia</button>
+      <button class="fab" id="fab" aria-label="Dodaj">+</button>
+      <button class="tab" data-view="categories"><span>🏷️</span>Kategorie</button>
+      <button class="tab" data-view="settings"><span>⚙️</span>Więcej</button>
+    </nav>
+  </div>
+
+  <!-- Arkusz dodawania / edycji transakcji -->
+  <div id="sheet-backdrop" class="backdrop hidden"></div>
+  <section id="tx-sheet" class="sheet hidden" aria-modal="true" role="dialog">
+    <div class="sheet-handle"></div>
+    <div class="seg" id="tx-type">
+      <button data-type="expense" class="active">Wydatek</button>
+      <button data-type="income">Przychód</button>
+    </div>
+    <div class="amount-row">
+      <input id="tx-amount" class="amount-input" inputmode="decimal" placeholder="0,00" autocomplete="off">
+      <span class="currency">zł</span>
+    </div>
+    <div id="tx-merchant-hint" class="merchant-hint hidden"></div>
+    <div id="tx-cats" class="cat-grid"></div>
+    <div class="row2">
+      <label class="field">
+        <span>Data</span>
+        <input type="date" id="tx-date">
+      </label>
+      <label class="field grow">
+        <span>Notatka</span>
+        <input type="text" id="tx-note" placeholder="np. Biedronka, kebab…" maxlength="120">
+      </label>
+    </div>
+    <div class="sheet-actions">
+      <button id="tx-delete" class="btn btn-danger hidden">Usuń</button>
+      <button id="tx-cancel" class="btn btn-ghost">Anuluj</button>
+      <button id="tx-save" class="btn btn-primary">Zapisz</button>
+    </div>
+  </section>
+
+  <!-- Arkusz kategorii -->
+  <section id="cat-sheet" class="sheet hidden" aria-modal="true" role="dialog">
+    <div class="sheet-handle"></div>
+    <h3 id="cat-sheet-title">Nowa kategoria</h3>
+    <div class="seg" id="cat-type">
+      <button data-type="expense" class="active">Wydatek</button>
+      <button data-type="income">Przychód</button>
+    </div>
+    <div class="row2">
+      <label class="field emoji-field">
+        <span>Ikona</span>
+        <input type="text" id="cat-emoji" maxlength="4" placeholder="🛒">
+      </label>
+      <label class="field grow">
+        <span>Nazwa</span>
+        <input type="text" id="cat-name" maxlength="40" placeholder="np. Siłownia">
+      </label>
+    </div>
+    <div class="field">
+      <span>Kolor</span>
+      <div id="cat-colors" class="color-row"></div>
+    </div>
+    <div class="sheet-actions">
+      <button id="cat-delete" class="btn btn-danger hidden">Ukryj</button>
+      <button id="cat-cancel" class="btn btn-ghost">Anuluj</button>
+      <button id="cat-save" class="btn btn-primary">Zapisz</button>
+    </div>
+  </section>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
