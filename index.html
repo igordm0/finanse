@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=162">
+  <link rel="stylesheet" href="styles.css?v=201">
 </head>
 <body>
   <!-- Ekran ładowania -->
@@ -170,8 +170,32 @@
     </div>
   </section>
 
+  <!-- Arkusz celu -->
+  <section id="goal-sheet" class="sheet hidden" aria-modal="true" role="dialog">
+    <div class="sheet-handle"></div>
+    <h3 id="goal-title">Nowy cel</h3>
+    <div class="seg" id="goal-kind">
+      <button data-kind="manual" class="active">Odkładam osobno</button>
+      <button data-kind="cash">Liczone z gotówki</button>
+    </div>
+    <div class="row2">
+      <label class="field emoji-field"><span>Ikona</span><input type="text" id="goal-emoji" maxlength="4" placeholder="🚗"></label>
+      <label class="field grow"><span>Nazwa</span><input type="text" id="goal-name" maxlength="50" placeholder="np. Samochód"></label>
+    </div>
+    <div class="row2">
+      <label class="field grow"><span>Cel (zł)</span><input type="text" id="goal-target" inputmode="decimal" placeholder="np. 20000"></label>
+      <label class="field grow" id="goal-saved-wrap"><span>Już odłożone (zł)</span><input type="text" id="goal-saved" inputmode="decimal" placeholder="0"></label>
+    </div>
+    <label class="field"><span>Do kiedy (opcjonalnie)</span><input type="month" id="goal-deadline"></label>
+    <div class="sheet-actions">
+      <button id="goal-delete" class="btn btn-danger hidden">Usuń</button>
+      <button id="goal-cancel" class="btn btn-ghost">Anuluj</button>
+      <button id="goal-save" class="btn btn-primary">Zapisz</button>
+    </div>
+  </section>
+
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="app.js?v=162"></script>
+  <script type="module" src="app.js?v=201"></script>
 </body>
 </html>
