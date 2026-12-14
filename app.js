@@ -20,7 +20,7 @@ const firebaseConfig = {
   appId: '1:22934822071:web:db0f5d8a436cc8ed3a4132',
 };
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 
 const fbApp = initializeApp(firebaseConfig);
 const auth = getAuth(fbApp);
@@ -66,6 +66,9 @@ const S = {
   unsubTx: null,
   ownName: '',
   imp: null,
+  assets: [],
+  all: null,
+  sumPeriod: 'last12',
 };
 
 // Dane z Apple Pay / skrótu iOS: ?amount=12,99&merchant=Żabka
@@ -186,6 +189,10 @@ onAuthStateChanged(auth, async (user) => {
     catsReady = true;
     render();
     tryPrefill();
+  }, handleDbError));
+  S.unsub.push(onSnapshot(userCol('assets'), (snap) => {
+    S.assets = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    if (S.view === 'home') render();
   }, handleDbError));
   S.unsub.push(onSnapshot(userCol('rules'), (snap) => {
     S.rules = {};
@@ -349,6 +356,7 @@ function render() {
   else if (S.view === 'categories') v.innerHTML = renderCategories();
   else if (S.view === 'settings') v.innerHTML = renderSettings();
   else if (S.view === 'import') v.innerHTML = renderImport();
+  else if (S.view === 'summary') v.innerHTML = renderSummary();
   bindViewEvents(v);
 }
 
@@ -425,7 +433,8 @@ function renderHome() {
     </button>`).join('');
   const recent = S.tx.filter((t) => t.type !== 'transfer').slice(0, 8);
 
-  return `<div class="home">
+  return `<div class="home"><div class="home-col">
+    ${reminderHTML()}
     <section class="hero">
       ${guilloche()}
       <p class="hero-label">Wydane w ${MONTH_LOC[S.month.m]}</p>
@@ -438,15 +447,16 @@ function renderHome() {
       </dl>
     </section>
 
-    <section class="panel panel-trend">
-      <h2>Ostatnie 12 miesięcy</h2>
-      ${trendHTML()}
-    </section>
-
     <section class="panel panel-cats">
       <h2>Na co poszło</h2>
       ${cats.length ? `<div class="strip">${strip}</div><div class="cat-rows">${catRows}</div>`
         : '<p class="quiet">W tym miesiącu nie ma jeszcze wydatków. Dodaj pierwszy przyciskiem „Dodaj”.</p>'}
+    </section>
+    </div><div class="home-col">
+    ${assetsHTML()}
+    <section class="panel panel-trend">
+      <h2>Ostatnie 12 miesięcy</h2>
+      ${trendHTML()}
     </section>
 
     <section class="panel panel-recent">
@@ -454,7 +464,7 @@ function renderHome() {
       ${recent.length ? `<div class="tx-list">${recent.map(txRow).join('')}</div>`
         : '<p class="quiet">Brak operacji w tym miesiącu.</p>'}
     </section>
-  </div>`;
+  </div></div>`;
 }
 
 function renderHistory(v) {
@@ -532,6 +542,7 @@ function renderSettings() {
   const base = location.origin + location.pathname;
   return `<div class="page"><h1 class="page-title">Więcej</h1>
     <div class="two-col">
+    <button class="panel link-panel mobile-only" data-gocats><span><b>Kategorie</b><span class="quiet">Nazwy, ikony i kolory kategorii</span></span><svg viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></svg></button>
     <section class="panel">
       <h2>Import z banku</h2>
       <p class="quiet">Wgraj historię operacji z PKO lub Revoluta (kilka plików naraz). Operacje, które już masz, zostaną pominięte.</p>
@@ -588,6 +599,11 @@ function bindViewEvents(v) {
     setDoc(userDoc('meta', 'settings'), { ownName: S.ownName }, { merge: true }).catch(handleDbError);
   });
   if (S.view === 'import') bindImport(v);
+  v.querySelectorAll('[data-asset]').forEach((b) => b.addEventListener('click', () => openAssetSheet(S.assets.find((a) => a.id === b.dataset.asset))));
+  v.querySelectorAll('[data-newasset]').forEach((b) => b.addEventListener('click', () => openAssetSheet(null)));
+  v.querySelectorAll('[data-goimport]').forEach((b) => b.addEventListener('click', () => { document.querySelector('.tab[data-view="settings"]').click(); setTimeout(() => $('#import-file')?.click(), 50); }));
+  v.querySelectorAll('[data-period]').forEach((b) => b.addEventListener('click', () => { S.sumPeriod = b.dataset.period; render(); }));
+  v.querySelectorAll('[data-gocats]').forEach((b) => b.addEventListener('click', () => document.querySelector('.tab[data-view="categories"]').click()));
 }
 
 // ---------- Arkusze ----------
@@ -599,6 +615,7 @@ function hideSheets() {
   $('#sheet-backdrop').classList.add('hidden');
   $('#tx-sheet').classList.add('hidden');
   $('#cat-sheet').classList.add('hidden');
+  $('#asset-sheet').classList.add('hidden');
 }
 $('#sheet-backdrop').addEventListener('click', hideSheets);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideSheets(); });
@@ -742,6 +759,239 @@ $('#cat-delete').addEventListener('click', async () => {
   } catch (e) { handleDbError(e); }
 });
 
+// ---------- Majątek ----------
+const assetSort = (a, b) => (a.kind === b.kind ? (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name) : a.kind === 'account' ? -1 : 1);
+const fmtDay = (iso) => iso ? new Date(iso.slice(0, 10) + 'T12:00:00').toLocaleDateString('pl-PL', { day: 'numeric', month: 'short' }) : '';
+
+function assetsHTML() {
+  const list = [...S.assets].sort(assetSort);
+  const total = list.reduce((s, a) => s + (a.value || 0), 0);
+  const row = (a) => `<button class="asset-row" data-asset="${a.id}">
+      <span class="asset-ic">${a.emoji || '💰'}</span>
+      <span class="tx-body"><span class="tx-title">${esc(a.name)}</span><span class="tx-sub">${a.value == null ? 'Kliknij, żeby wpisać wartość' : a.auto ? `saldo z wyciągu, ${fmtDay(a.asOf)}` : a.asOf ? `wpisane ${fmtDay(a.asOf)}` : ''}</span></span>
+      <span class="asset-val ${a.value == null ? 'is-empty' : ''}">${a.value == null ? '—' : moneyNum(a.value)}</span>
+    </button>`;
+  const accounts = list.filter((a) => a.kind === 'account');
+  const inv = list.filter((a) => a.kind !== 'account');
+  const sumOf = (l) => l.reduce((s, a) => s + (a.value || 0), 0);
+  return `<section class="panel panel-assets">
+    <div class="panel-head"><h2>Majątek</h2><button class="text-btn" data-newasset>Dodaj</button></div>
+    <p class="assets-total">${splitMoney(total)}<span class="cur">zł</span></p>
+    ${accounts.length ? `<div class="asset-group"><p class="asset-group-head"><span>Konta</span><span>${moneyNum(sumOf(accounts))}</span></p>${accounts.map(row).join('')}</div>` : ''}
+    ${inv.length ? `<div class="asset-group"><p class="asset-group-head"><span>Inwestycje</span><span>${moneyNum(sumOf(inv))}</span></p>${inv.map(row).join('')}</div>` : ''}
+    ${!list.length ? '<p class="quiet">Zaimportuj wyciąg, żeby zobaczyć salda kont, albo dodaj pozycję ręcznie.</p>' : ''}
+  </section>`;
+}
+
+// Przypomnienie o wyciągu: od 1. dnia miesiąca, dopóki saldo PKO jest sprzed końca poprzedniego miesiąca
+function reminderHTML() {
+  const pko = S.assets.filter((a) => a.kind === 'account' && a.auto && a.bank === 'PKO BP');
+  const n = new Date();
+  const prevEnd = isoDate(new Date(n.getFullYear(), n.getMonth(), 0));
+  const stale = pko.length ? pko.filter((a) => (a.asOf || '') < prevEnd) : [];
+  const neverImported = !S.assets.some((a) => a.auto);
+  if (!stale.length && !neverImported) return '';
+  const pm = new Date(n.getFullYear(), n.getMonth() - 1, 1);
+  return `<section class="reminder">
+    <div><p class="reminder-title">${neverImported ? 'Wgraj pierwszy wyciąg' : `Czas na wyciąg za ${MONTH_NOM[pm.getMonth()].toLowerCase()}`}</p>
+    <p class="reminder-text">W PKO: Historia, zakres dat od ostatniego importu, Pobierz jako CSV. Dorzuć też wyciąg z Revoluta. Pliki wgrywasz razem, duplikaty zostaną pominięte.</p></div>
+    <button class="btn btn-primary" data-goimport>Wgraj wyciągi</button>
+  </section>`;
+}
+
+const ASSET = { editing: null, kind: 'investment' };
+function setAssetKind(k) {
+  ASSET.kind = k;
+  document.querySelectorAll('#asset-kind button').forEach((b) => b.classList.toggle('active', b.dataset.kind === k));
+}
+document.querySelectorAll('#asset-kind button').forEach((b) => b.addEventListener('click', () => setAssetKind(b.dataset.kind)));
+function openAssetSheet(a) {
+  ASSET.editing = a || null;
+  $('#asset-title').textContent = a ? 'Edytuj pozycję' : 'Nowa pozycja majątku';
+  $('#asset-emoji').value = a?.emoji || '';
+  $('#asset-name').value = a?.name || '';
+  $('#asset-value').value = a?.value != null ? (a.value / 100).toFixed(2).replace('.', ',') : '';
+  $('#asset-hint').textContent = a?.auto ? 'Saldo aktualizuje się samo przy imporcie wyciągu. Możesz je też poprawić ręcznie.' : 'Wpisz aktualną wartość w złotówkach, np. z aplikacji XTB albo z wyceny ekwipunku Steam.';
+  $('#asset-delete').classList.toggle('hidden', !a);
+  setAssetKind(a?.kind || 'investment');
+  showSheet($('#asset-sheet'));
+  setTimeout(() => $('#asset-value').focus(), 50);
+}
+$('#asset-cancel').addEventListener('click', hideSheets);
+$('#asset-save').addEventListener('click', async () => {
+  const name = $('#asset-name').value.trim();
+  if (!name) { toast('Podaj nazwę'); return; }
+  const raw = $('#asset-value').value.trim();
+  const data = { name, emoji: $('#asset-emoji').value.trim() || '💰', kind: ASSET.kind, value: raw ? parseAmount(raw) : null, asOf: todayISO() };
+  hideSheets();
+  try {
+    if (ASSET.editing) await updateDoc(userDoc('assets', ASSET.editing.id), data);
+    else await addDoc(userCol('assets'), { ...data, order: S.assets.length, auto: false });
+    toast('Zapisano');
+  } catch (e) { handleDbError(e); }
+});
+$('#asset-delete').addEventListener('click', async () => {
+  if (!ASSET.editing || !confirm(`Usunąć „${ASSET.editing.name}” z majątku?`)) return;
+  hideSheets();
+  try { await deleteDoc(userDoc('assets', ASSET.editing.id)); toast('Usunięto'); } catch (e) { handleDbError(e); }
+});
+
+// ---------- Podsumowanie ----------
+async function loadAll() {
+  const snap = await getDocs(userCol('transactions'));
+  S.all = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  S.allLoadedAt = Date.now();
+  if (S.view === 'summary') render();
+}
+
+function summaryPeriods() {
+  const months = [...new Set((S.all || []).filter((t) => t.type !== 'transfer').map((t) => t.date.slice(0, 7)))].sort();
+  const years = [...new Set(months.map((m) => m.slice(0, 4)))];
+  const n = new Date();
+  const curMonth = `${n.getFullYear()}-${pad(n.getMonth() + 1)}`;
+  const full = months.filter((m) => m < curMonth);
+  // pomiń miesiące sprzed momentu, od którego mamy dane ze wszystkich kont (np. wyciąg zaczęty w połowie miesiąca)
+  const firstByAcc = {};
+  S.all.forEach((t) => { if (t.account && (!firstByAcc[t.account] || t.date < firstByAcc[t.account])) firstByAcc[t.account] = t.date; });
+  const cover = Object.values(firstByAcc).sort().pop();
+  if (cover) {
+    const startM = cover.endsWith('-01') ? cover.slice(0, 7) : isoDate(new Date(+cover.slice(0, 4), +cover.slice(5, 7), 1)).slice(0, 7);
+    while (full.length && full[0] < startM) full.shift();
+  }
+  const last12 = full.slice(-12);
+  const opts = [{ key: 'last12', label: `Ostatnie ${last12.length} pełnych mies.`, months: last12 }];
+  years.forEach((y) => opts.push({ key: y, label: y, months: months.filter((m) => m.startsWith(y)) }));
+  return opts;
+}
+
+function renderSummary() {
+  if (!S.all || Date.now() - (S.allLoadedAt || 0) > 60000) { if (!S.allLoading) { S.allLoading = true; loadAll().finally(() => { S.allLoading = false; }); } }
+  if (!S.all) return '<div class="page"><h1 class="page-title">Podsumowanie</h1><p class="quiet">Liczę…</p></div>';
+  const periods = summaryPeriods();
+  const per = periods.find((p) => p.key === S.sumPeriod) || periods[0];
+  const M = Math.max(1, per.months.length);
+  const set = new Set(per.months);
+  const W = S.all.filter((t) => set.has(t.date.slice(0, 7)));
+  const exp = W.filter((t) => t.type === 'expense');
+  const inc = W.filter((t) => t.type === 'income');
+  const sum = (a) => a.reduce((s, t) => s + t.amount, 0);
+  const E = sum(exp), I = sum(inc);
+  const saved = I - E;
+  const BIG = 100000; // jednorazowe > 1000 zł
+  const regular = sum(exp.filter((t) => t.amount <= BIG));
+  const days = per.months.reduce((s, m) => s + daysInMonth(+m.slice(0, 4), +m.slice(5, 7) - 1), 0);
+
+  // kategorie
+  const cats = new Map();
+  for (const t of exp) {
+    const c = cats.get(t.categoryId) || { sum: 0, n: 0, months: {} };
+    c.sum += t.amount; c.n++; const mo = t.date.slice(0, 7); c.months[mo] = (c.months[mo] || 0) + t.amount;
+    cats.set(t.categoryId, c);
+  }
+  const catList = [...cats.entries()].map(([id, c]) => ({ cat: catById(id), id, ...c, top: Object.entries(c.months).sort((a, b) => b[1] - a[1])[0], active: Object.keys(c.months).length })).sort((a, b) => b.sum - a.sum);
+  const maxCat = catList[0]?.sum || 1;
+
+  // miesiące
+  const months = per.months.map((m) => ({ m, e: sum(exp.filter((t) => t.date.startsWith(m))), i: sum(inc.filter((t) => t.date.startsWith(m))) }));
+  const maxM = Math.max(1, ...months.map((x) => Math.max(x.e, x.i)));
+  const mName = (m) => `${MONTH_NOM[+m.slice(5, 7) - 1]}`;
+
+  // sklepy
+  const NICE = { zabka: 'Żabka', bolt: 'Bolt', glovo: 'Glovo', 'glovo prime': 'Glovo Prime', apple: 'Apple (App Store, iCloud)', amazon: 'Amazon', 'amazon prime': 'Amazon Prime', xkom: 'x-kom', mediaexpert: 'Media Expert', mcdonalds: "McDonald's", lidl: 'Lidl', biedronka: 'Biedronka', netflix: 'Netflix', youtube: 'YouTube Premium', spotify: 'Spotify', steam: 'Steam', csfloat: 'CSFloat', csgofloat: 'CSFloat', 'uber eats': 'Uber Eats', 'uber one': 'Uber One', uber: 'Uber', disney: 'Disney+', anthropic: 'Claude (Anthropic)', allegro: 'Allegro', zalando: 'Zalando', rossmann: 'Rossmann', carrefour: 'Carrefour', intercity: 'PKP Intercity', betclic: 'Betclic', inpost: 'InPost' };
+  const mk = (t) => prettyName((t.merchant || t.note || catById(t.categoryId).name).replace(/^(https?:\/\/)?(www\.)?/i, '').replace(/\s+[A-Z]?\d[\w.]*$/, '').replace(/\*.*$/, '').trim());
+  const merch = new Map();
+  for (const t of exp) {
+    const raw = mk(t);
+    let k = merchantKey(t.merchant || raw) || raw;
+    if (k === 'csgofloat') k = 'csfloat';
+    const m = merch.get(k) || { name: NICE[k] || raw, sum: 0, n: 0 };
+    m.sum += t.amount; m.n++; merch.set(k, m);
+  }
+  const bySum = [...merch.values()].sort((a, b) => b.sum - a.sum).slice(0, 10);
+  const byCount = [...merch.values()].sort((a, b) => b.n - a.n).slice(0, 6);
+  const biggest = [...exp].sort((a, b) => b.amount - a.amount).slice(0, 6);
+  const small = exp.filter((t) => t.amount < 3000);
+  const wd = ['poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'sobota', 'niedziela'];
+  const byWd = [0, 0, 0, 0, 0, 0, 0];
+  exp.filter((t) => t.amount <= BIG).forEach((t) => { byWd[(new Date(t.date + 'T12:00:00').getDay() + 6) % 7] += t.amount; });
+  const topWd = byWd.indexOf(Math.max(...byWd));
+  const subs = catList.find((c) => c.cat.name === 'Subskrypcje');
+  const food = catList.filter((c) => /jedzenie|spożywcze/i.test(c.cat.name)).reduce((s, c) => s + c.sum, 0);
+  const incCats = new Map();
+  inc.forEach((t) => incCats.set(t.categoryId, (incCats.get(t.categoryId) || 0) + t.amount));
+
+  return `<div class="page page-wide">
+    <h1 class="page-title">Podsumowanie</h1>
+    <div class="chips">${periods.map((p) => `<button class="chip ${p.key === per.key ? 'is-on' : ''}" data-period="${p.key}">${p.label}</button>`).join('')}</div>
+    <p class="quiet">Okres: ${mName(per.months[0])} ${per.months[0].slice(0, 4)} – ${mName(per.months[M - 1])} ${per.months[M - 1].slice(0, 4)} (${M} mies.). Przelewy własne, doładowania i przewalutowania nie są liczone.</p>
+
+    <section class="sum-hero">
+      <div class="sum-big"><p class="hero-label">Średnio wydajesz miesięcznie</p><p class="hero-amount">${splitMoney(Math.round(E / M))}<span class="cur">zł</span></p>
+        <p class="quiet">Bez jednorazowych zakupów powyżej 1000 zł: <b class="paper">${money(Math.round(regular / M))}</b> miesięcznie, czyli ${money(Math.round(regular / days))} dziennie.</p></div>
+      <dl class="hero-stats sum-stats">
+        <div><dt>Wydatki w okresie</dt><dd>${moneyNum(E)}</dd></div>
+        <div><dt>Wpływy w okresie</dt><dd class="is-in">${moneyNum(I)}</dd></div>
+        <div><dt>${saved >= 0 ? 'Zostało na plusie' : 'Wydałeś więcej o'}</dt><dd class="${saved >= 0 ? 'is-in' : 'is-warn'}">${moneyNum(Math.abs(saved))}</dd></div>
+        <div><dt>Stopa oszczędzania</dt><dd>${I ? Math.round((saved / I) * 100) : 0}%</dd></div>
+      </dl>
+    </section>
+
+    <section class="panel">
+      <h2>Na co idzie najwięcej</h2>
+      <div class="sum-table">
+        <div class="sum-tr sum-th"><span>Kategoria</span><span>Średnio / mies.</span><span>Razem</span><span class="hide-s">Udział</span><span class="hide-s">Najdroższy miesiąc</span></div>
+        ${catList.map((c) => `<button class="sum-tr" data-fcatgo="${c.id}">
+          <span class="sum-cat"><span class="dot" style="--c:${c.cat.color}"></span>${c.cat.emoji} ${esc(c.cat.name)}<i class="sum-bar" style="width:${(c.sum / maxCat) * 100}%;--c:${c.cat.color}"></i></span>
+          <span class="num strong">${moneyNum(Math.round(c.sum / M))}</span>
+          <span class="num">${moneyNum(c.sum)}</span>
+          <span class="num quiet hide-s">${Math.max(1, Math.round((c.sum / E) * 100))}%</span>
+          <span class="quiet hide-s">${mName(c.top[0])} (${moneyNum(c.top[1])})</span>
+        </button>`).join('')}
+      </div>
+    </section>
+
+    <div class="two-col">
+      <section class="panel">
+        <h2>Miesiąc po miesiącu</h2>
+        <div class="mm">${months.map((x) => `<button class="mm-row" data-month="${+x.m.slice(0, 4)}-${+x.m.slice(5, 7) - 1}">
+          <span class="mm-name">${mName(x.m).slice(0, 3)}</span>
+          <span class="mm-bars"><i class="mm-e" style="width:${(x.e / maxM) * 100}%"></i><i class="mm-i" style="width:${(x.i / maxM) * 100}%"></i></span>
+          <span class="mm-val"><span>${moneyNum(x.e)}</span><span class="${x.i - x.e >= 0 ? 'is-in' : 'is-warn'}">${x.i - x.e >= 0 ? '+' : '−'}${moneyNum(Math.abs(x.i - x.e))}</span></span>
+        </button>`).join('')}</div>
+        <p class="quiet legend"><i class="lg-e"></i> wydatki <i class="lg-i"></i> wpływy, po prawej wynik miesiąca</p>
+      </section>
+
+      <section class="panel">
+        <h2>Gdzie zostawiasz najwięcej</h2>
+        <div class="rank">${bySum.map((m, i) => `<div class="rank-row"><span class="rank-n">${i + 1}</span><span class="rank-name">${esc(m.name)}</span><span class="quiet">${m.n}×</span><span class="num strong">${moneyNum(m.sum)}</span></div>`).join('')}</div>
+      </section>
+    </div>
+
+    <div class="two-col">
+      <section class="panel">
+        <h2>Najczęstsze zakupy</h2>
+        <div class="rank">${byCount.map((m) => `<div class="rank-row"><span class="rank-name">${esc(m.name)}</span><span class="quiet">${m.n}× po ok. ${moneyNum(Math.round(m.sum / m.n))}</span><span class="num strong">${moneyNum(m.sum)}</span></div>`).join('')}</div>
+      </section>
+      <section class="panel">
+        <h2>Największe pojedyncze wydatki</h2>
+        <div class="rank">${biggest.map((t) => `<div class="rank-row"><span class="rank-name">${esc(mk(t))}<span class="quiet small"> ${fmtDay(t.date)}, ${esc(catById(t.categoryId).name)}</span></span><span class="num strong">${moneyNum(t.amount)}</span></div>`).join('')}</div>
+      </section>
+    </div>
+
+    <section class="panel">
+      <h2>Warto wiedzieć</h2>
+      <ul class="facts">
+        <li><b>${small.length} drobnych zakupów</b> poniżej 30 zł dało razem <b>${money(sum(small))}</b>, czyli ${money(Math.round(sum(small) / M))} miesięcznie.</li>
+        ${subs ? `<li>Subskrypcje kosztują Cię <b>${money(Math.round(subs.sum / M))}</b> miesięcznie, w skali roku to około <b>${money(Math.round((subs.sum / M) * 12))}</b>.</li>` : ''}
+        ${food ? `<li>Jedzenie (sklepy i na mieście) to <b>${money(Math.round(food / M))}</b> miesięcznie, ${money(Math.round(food / days))} dziennie.</li>` : ''}
+        <li>Najwięcej codziennych wydatków robisz w <b>${wd[topWd]}</b> (${money(byWd[topWd])} w okresie, bez dużych jednorazowych).</li>
+        <li>Najdroższy miesiąc to <b>${(() => { const x = [...months].sort((a, b) => b.e - a.e)[0]; return `${mName(x.m).toLowerCase()} (${money(x.e)})`; })()}</b>, najtańszy to <b>${(() => { const x = [...months].filter((a) => a.e).sort((a, b) => a.e - b.e)[0]; return x ? `${mName(x.m).toLowerCase()} (${money(x.e)})` : '—'; })()}</b>.</li>
+        ${[...incCats.entries()].sort((a, b) => b[1] - a[1]).map(([id, v]) => `<li>Wpływy z kategorii <b>${esc(catById(id).name)}</b>: ${money(v)}, średnio ${money(Math.round(v / M))} miesięcznie.</li>`).join('')}
+      </ul>
+    </section>
+  </div>`;
+}
+
 // ---------- Import z banku ----------
 const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return isoDate(d); };
 const dayDiff = (a, b) => Math.abs((new Date(a + 'T12:00:00') - new Date(b + 'T12:00:00')) / 86400000);
@@ -752,10 +1002,12 @@ async function startImport(files) {
     toast('Wczytuję pliki…');
     const all = new Map();
     const accounts = new Set();
+    const balances = [];
     for (const f of files) {
       const res = parseBankFile(await f.arrayBuffer(), S.ownName);
       accounts.add(res.account);
       res.rows.forEach((r) => all.set(r.importId, r));
+      (res.balances || []).forEach((b) => balances.push(b));
     }
     const rows = [...all.values()].filter((r) => r.kind !== 'pending');
     if (!rows.length) { toast('Brak operacji w pliku'); return; }
@@ -767,7 +1019,7 @@ async function startImport(files) {
     const manual = existing.filter((t) => !t.importId && t.type !== 'transfer');
     const used = new Set();
 
-    const plan = { from, to, accounts: [...accounts], already: 0, matched: [], groups: new Map(), transfers: [] };
+    const plan = { from, to, balances, accounts: [...accounts], already: 0, matched: [], groups: new Map(), transfers: [] };
     for (const r of rows.sort((a, b) => a.date.localeCompare(b.date))) {
       if (known.has(r.importId)) { plan.already++; continue; }
       if (r.kind === 'own' || r.kind === 'cash') { plan.transfers.push(r); continue; }
@@ -869,6 +1121,12 @@ async function runImport() {
     if (g.key) ops.push(['set', userDoc('rules', g.key), { merchant: g.name, categoryId: g.cat }]);
   }
   p.transfers.forEach((r) => ops.push(['set', userDoc('transactions', r.importId), { ...base(r), type: 'transfer', kind: r.kind, categoryId: null, amountSign: r.type === 'income' ? '+' : '-' }]));
+  for (const b of p.balances || []) {
+    const id = 'acc_' + b.account.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    const ex = S.assets.find((a) => a.id === id);
+    if (ex && (ex.asOf || '') > b.asOf) continue;
+    ops.push(['set', userDoc('assets', id), { name: b.account, emoji: b.bank === 'Revolut' ? '💳' : '🏦', kind: 'account', value: b.amount, asOf: b.asOf, bank: b.bank, auto: true, order: ex?.order ?? 0 }]);
+  }
   p.matched.forEach(({ row, tx }) => ops.push(['update', userDoc('transactions', tx.id), { importId: row.importId, account: row.account, bank: row.bank, bankMerchant: row.merchant }]));
   try {
     const btn = document.querySelector('#imp-go');
@@ -880,6 +1138,7 @@ async function runImport() {
     }
     const added = ops.filter(([op, ref]) => op === 'set' && ref.path.includes('/transactions/')).length;
     S.imp = null;
+    S.allLoadedAt = 0;
     toast(`Zaimportowano ${added} operacji ✓`);
     document.querySelector('.tab[data-view="home"]').click();
   } catch (e) { handleDbError(e); }

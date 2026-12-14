@@ -44,7 +44,8 @@
       <button class="tab active" data-view="home"><svg viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></svg><span>Start</span></button>
       <button class="tab" data-view="history"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h9"/></svg><span>Historia</span></button>
       <button class="fab" id="fab" aria-label="Dodaj operację"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Dodaj</span></button>
-      <button class="tab" data-view="categories"><svg viewBox="0 0 24 24"><circle cx="7" cy="7" r="3"/><circle cx="17" cy="7" r="3"/><circle cx="7" cy="17" r="3"/><circle cx="17" cy="17" r="3"/></svg><span>Kategorie</span></button>
+      <button class="tab" data-view="summary"><svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg><span>Podsumowanie</span></button>
+      <button class="tab desk-only" data-view="categories"><svg viewBox="0 0 24 24"><circle cx="7" cy="7" r="3"/><circle cx="17" cy="7" r="3"/><circle cx="7" cy="17" r="3"/><circle cx="17" cy="17" r="3"/></svg><span>Kategorie</span></button>
       <button class="tab" data-view="settings"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg><span>Więcej</span></button>
     </nav>
 
@@ -115,6 +116,27 @@
       <button id="cat-delete" class="btn btn-danger hidden">Ukryj</button>
       <button id="cat-cancel" class="btn btn-ghost">Anuluj</button>
       <button id="cat-save" class="btn btn-primary">Zapisz</button>
+    </div>
+  </section>
+
+  <!-- Arkusz majątku -->
+  <section id="asset-sheet" class="sheet hidden" aria-modal="true" role="dialog">
+    <div class="sheet-handle"></div>
+    <h3 id="asset-title">Nowa pozycja majątku</h3>
+    <div class="seg" id="asset-kind">
+      <button data-kind="account">Konto / gotówka</button>
+      <button data-kind="investment" class="active">Inwestycja</button>
+    </div>
+    <div class="row2">
+      <label class="field emoji-field"><span>Ikona</span><input type="text" id="asset-emoji" maxlength="4" placeholder="📈"></label>
+      <label class="field grow"><span>Nazwa</span><input type="text" id="asset-name" maxlength="40" placeholder="np. XTB – ETF S&amp;P 500"></label>
+    </div>
+    <label class="field"><span>Aktualna wartość (zł)</span><input type="text" id="asset-value" inputmode="decimal" placeholder="0,00"></label>
+    <p id="asset-hint" class="quiet"></p>
+    <div class="sheet-actions">
+      <button id="asset-delete" class="btn btn-danger hidden">Usuń</button>
+      <button id="asset-cancel" class="btn btn-ghost">Anuluj</button>
+      <button id="asset-save" class="btn btn-primary">Zapisz</button>
     </div>
   </section>
 

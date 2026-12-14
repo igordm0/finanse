@@ -208,11 +208,32 @@ export function parseBankFile(buf, ownName) {
   const text = decodeFile(buf);
   const rows = parseCSV(text);
   const bank = detectBank(rows);
-  if (bank === 'pko') { const out = parsePKO(rows, ownName); return { bank: 'PKO BP', account: out[0]?.account || 'PKO BP', rows: out }; }
+  if (bank === 'pko') {
+    const out = parsePKO(rows, ownName);
+    let balance = null;
+    for (const r of rows.slice(1)) {
+      const b = parseFloat(String(r[5] || '').replace(',', '.'));
+      if (Number.isFinite(b)) { balance = { amount: Math.round(b * 100), asOf: r[0] || r[1] }; break; }
+    }
+    const account = out[0]?.account || 'PKO BP';
+    return { bank: 'PKO BP', account, rows: out, balances: balance ? [{ account, bank: 'PKO BP', ...balance }] : [] };
+  }
   if (bank === 'revolut') {
     const out = parseRevolut(rows, ownName);
     const curs = [...new Set(out.map((r) => r.currency))];
-    return { bank: 'Revolut', account: curs.map((c) => `Revolut ${c}`).join(', ') || 'Revolut', rows: out };
+    // saldo: ostatnia zakończona operacja w każdej walucie
+    const h = rows[0].map((x) => x.trim());
+    const ix = { comp: h.indexOf('Completed Date'), cur: h.indexOf('Currency'), bal: h.indexOf('Balance'), st: h.indexOf('State') };
+    const last = {};
+    for (const r of rows.slice(1)) {
+      if ((r[ix.st] || '').toUpperCase() !== 'COMPLETED') continue;
+      const b = parseFloat(r[ix.bal]);
+      if (!Number.isFinite(b)) continue;
+      const c = r[ix.cur] || 'PLN';
+      if (!last[c] || (r[ix.comp] || '') >= last[c].when) last[c] = { when: r[ix.comp] || '', amount: Math.round(b * 100) };
+    }
+    const balances = Object.entries(last).map(([c, v]) => ({ account: `Revolut ${c}`, bank: 'Revolut', amount: v.amount, asOf: v.when.slice(0, 10) }));
+    return { bank: 'Revolut', account: curs.map((c) => `Revolut ${c}`).join(', ') || 'Revolut', rows: out, balances };
   }
   throw new Error('Nie rozpoznano formatu pliku. Obsługiwane: CSV z PKO BP i Revoluta.');
 }
