@@ -131,7 +131,7 @@
       <label class="field emoji-field"><span>Ikona</span><input type="text" id="asset-emoji" maxlength="4" placeholder="📈"></label>
       <label class="field grow"><span>Nazwa</span><input type="text" id="asset-name" maxlength="40" placeholder="np. XTB – ETF S&amp;P 500"></label>
     </div>
-    <label class="field"><span>Aktualna wartość (zł)</span><input type="text" id="asset-value" inputmode="decimal" placeholder="0,00"></label>
+    <label class="field"><span id="asset-value-label">Aktualna wartość (zł)</span><input type="text" id="asset-value" inputmode="decimal" placeholder="0,00"></label>
     <p id="asset-hint" class="quiet"></p>
     <div class="sheet-actions">
       <button id="asset-delete" class="btn btn-danger hidden">Usuń</button>
@@ -140,21 +140,27 @@
     </div>
   </section>
 
-  <!-- Arkusz kosztu stałego -->
+  <!-- Arkusz pozycji planu -->
   <section id="rec-sheet" class="sheet hidden" aria-modal="true" role="dialog">
     <div class="sheet-handle"></div>
-    <h3 id="rec-title">Nowy koszt stały</h3>
+    <h3 id="rec-title">Nowa pozycja planu</h3>
+    <div class="seg" id="rec-type">
+      <button data-type="expense" class="active">Wydatek</button>
+      <button data-type="income">Wpływ</button>
+    </div>
     <div class="row2">
       <label class="field emoji-field"><span>Ikona</span><input type="text" id="rec-emoji" maxlength="4" placeholder="📺"></label>
-      <label class="field grow"><span>Nazwa</span><input type="text" id="rec-name" maxlength="40" placeholder="np. Netflix"></label>
+      <label class="field grow"><span>Nazwa</span><input type="text" id="rec-name" maxlength="50" placeholder="np. Netflix"></label>
     </div>
-    <div class="row2">
-      <label class="field grow"><span>Kwota (zł)</span><input type="text" id="rec-amount" inputmode="decimal" placeholder="0,00"></label>
-      <label class="field grow"><span>Ostatnia płatność (opcjonalnie)</span><input type="month" id="rec-ends"></label>
-    </div>
-    <div class="seg" id="rec-every">
+    <label class="field"><span>Kwota (zł)</span><input type="text" id="rec-amount" inputmode="decimal" placeholder="0,00"></label>
+    <div class="seg seg3" id="rec-every">
       <button data-every="1" class="active">Co miesiąc</button>
       <button data-every="12">Co rok</button>
+      <button data-every="0">Jednorazowo</button>
+    </div>
+    <div class="row2">
+      <label class="field grow"><span id="rec-start-label">Od (opcjonalnie)</span><input type="month" id="rec-start"></label>
+      <label class="field grow" id="rec-ends-wrap"><span>Do (opcjonalnie)</span><input type="month" id="rec-ends"></label>
     </div>
     <div class="sheet-actions">
       <button id="rec-delete" class="btn btn-danger hidden">Usuń</button>
