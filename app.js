@@ -897,7 +897,7 @@ const recMonthly = (r) => Math.round(r.amount / (r.every || 1));
 const recActive = (r, m) => (r.every || 0) > 0 && (!r.startsOn || m >= r.startsOn) && (!r.endsOn || m <= r.endsOn);
 const isIncome = (r) => r.type === 'income';
 const ESSENTIAL_CATS = ['Zakupy spożywcze', 'Transport i paliwo', 'Zdrowie', 'Studia', 'Prawo jazdy', 'Dom i opłaty', 'Telefon i raty'];
-const ESSENTIAL_REC = (r) => r.debt || /mam|ortodont/i.test(r.name);
+const ESSENTIAL_REC = (r) => r.debt || /^rachunki|ortodont/i.test(r.name);
 const cashNow = () => S.assets.filter((a) => a.kind === 'account').reduce((s, a) => s + (a.value || 0), 0);
 
 function variableAverages() {
