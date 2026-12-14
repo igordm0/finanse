@@ -1186,7 +1186,7 @@ async function loadAll() {
   const snap = await getDocs(userCol('transactions'));
   S.all = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   S.allLoadedAt = Date.now();
-  if (S.view === 'summary') render();
+  if (S.view === 'summary' || S.view === 'plan') render();
 }
 
 function summaryPeriods() {
