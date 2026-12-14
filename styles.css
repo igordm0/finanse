@@ -392,3 +392,40 @@ button.fc-row:hover { background: var(--ink-3); }
 .inline-field input { max-width: 160px; }
 .seg3 { grid-template-columns: 1fr 1fr 1fr; }
 .fc-cols .sub-h { margin-top: 14px; }
+
+/* ---------- Majątek: gotówka na pierwszym planie ---------- */
+.networth { display: flex; justify-content: space-between; gap: 10px; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 13.5px; color: var(--quiet); }
+.networth b { color: var(--paper); font-weight: 600; font-variant-numeric: tabular-nums; }
+.asset-group-head > span:first-child { display: flex; gap: 8px; align-items: baseline; }
+
+/* ---------- Plan ---------- */
+.plan-hero { display: grid; gap: 16px; margin: 4px 0 18px; }
+.plan-hero .hero-amount { font-size: clamp(52px, 12vw, 92px); }
+.plan-hero .hero-amount.is-warn { color: var(--warn); }
+.plan-big p.quiet { max-width: 60ch; }
+.plan-stats { grid-template-columns: repeat(3, 1fr); }
+.plan-stats dd.was { font-family: var(--body); font-size: 12.5px; font-weight: 400; color: var(--quiet); letter-spacing: 0; margin-top: 2px; }
+.cash-chart { width: 100%; height: auto; display: block; margin: 4px 0 6px; }
+.cash-chart text { fill: var(--quiet); font-size: 11px; font-family: var(--body); }
+.cash-chart .zero { stroke: var(--line); stroke-dasharray: 3 4; }
+.cash-chart .ln-base { fill: none; stroke: var(--quiet); stroke-width: 2; stroke-dasharray: 5 5; opacity: .7; }
+.cash-chart .ln-plan { fill: none; stroke: var(--ochre); stroke-width: 3; stroke-linejoin: round; }
+.cash-chart .dot-plan { fill: var(--ochre); }
+.legend .lg-plan, .legend .lg-base { display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-left: 8px; }
+.lg-plan { background: var(--ochre); }
+.lg-base { background: var(--quiet); }
+.cuts { display: grid; gap: 6px 22px; }
+.cut { padding: 10px 0; border-top: 1px solid var(--line); }
+.cut-head, .cut-foot { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.cut-name { font-weight: 600; }
+.cut-val { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cut-foot { min-height: 18px; }
+.cut.is-essential .cut-name { color: var(--quiet); font-weight: 500; }
+.cut input[type=range] { width: 100%; margin: 8px 0 4px; accent-color: var(--c, var(--ochre)); height: 22px; }
+.subs { display: flex; flex-direction: column; }
+.sub-row { display: grid; grid-template-columns: 22px 36px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px; margin: 0 -8px; border-radius: 12px; cursor: pointer; }
+.sub-row:hover { background: var(--ink-3); }
+.sub-row input { width: 18px; height: 18px; accent-color: var(--ochre); }
+.sub-row.is-off .tx-title, .sub-row.is-off .num { text-decoration: line-through; color: var(--quiet); }
+.sub-row.is-off .tx-sub { color: var(--mint); }
+@media (min-width: 760px) { .cuts { grid-template-columns: 1fr 1fr; } }
