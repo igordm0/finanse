@@ -20,7 +20,7 @@ const firebaseConfig = {
   appId: '1:22934822071:web:db0f5d8a436cc8ed3a4132',
 };
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 
 const fbApp = initializeApp(firebaseConfig);
 const auth = getAuth(fbApp);
@@ -67,6 +67,7 @@ const S = {
   ownName: '',
   imp: null,
   assets: [],
+  recurring: [],
   all: null,
   sumPeriod: 'last12',
 };
@@ -189,6 +190,10 @@ onAuthStateChanged(auth, async (user) => {
     catsReady = true;
     render();
     tryPrefill();
+  }, handleDbError));
+  S.unsub.push(onSnapshot(userCol('recurring'), (snap) => {
+    S.recurring = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    if (S.view === 'home' || S.view === 'summary') render();
   }, handleDbError));
   S.unsub.push(onSnapshot(userCol('assets'), (snap) => {
     S.assets = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -600,6 +605,8 @@ function bindViewEvents(v) {
   });
   if (S.view === 'import') bindImport(v);
   v.querySelectorAll('[data-asset]').forEach((b) => b.addEventListener('click', () => openAssetSheet(S.assets.find((a) => a.id === b.dataset.asset))));
+  v.querySelectorAll('[data-rec]').forEach((b) => b.addEventListener('click', () => openRecSheet(S.recurring.find((r) => r.id === b.dataset.rec))));
+  v.querySelectorAll('[data-newrec]').forEach((b) => b.addEventListener('click', () => openRecSheet(null)));
   v.querySelectorAll('[data-newasset]').forEach((b) => b.addEventListener('click', () => openAssetSheet(null)));
   v.querySelectorAll('[data-goimport]').forEach((b) => b.addEventListener('click', () => { document.querySelector('.tab[data-view="settings"]').click(); setTimeout(() => $('#import-file')?.click(), 50); }));
   v.querySelectorAll('[data-period]').forEach((b) => b.addEventListener('click', () => { S.sumPeriod = b.dataset.period; render(); }));
@@ -616,6 +623,7 @@ function hideSheets() {
   $('#tx-sheet').classList.add('hidden');
   $('#cat-sheet').classList.add('hidden');
   $('#asset-sheet').classList.add('hidden');
+  $('#rec-sheet').classList.add('hidden');
 }
 $('#sheet-backdrop').addEventListener('click', hideSheets);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideSheets(); });
@@ -765,7 +773,9 @@ const fmtDay = (iso) => iso ? new Date(iso.slice(0, 10) + 'T12:00:00').toLocaleD
 
 function assetsHTML() {
   const list = [...S.assets].sort(assetSort);
-  const total = list.reduce((s, a) => s + (a.value || 0), 0);
+  const debts = debtsList();
+  const debtSum = debts.reduce((s, d) => s + d.value, 0);
+  const total = list.reduce((s, a) => s + (a.value || 0), 0) - debtSum;
   const row = (a) => `<button class="asset-row" data-asset="${a.id}">
       <span class="asset-ic">${a.emoji || '💰'}</span>
       <span class="tx-body"><span class="tx-title">${esc(a.name)}</span><span class="tx-sub">${a.value == null ? 'Kliknij, żeby wpisać wartość' : a.auto ? `saldo z wyciągu, ${fmtDay(a.asOf)}` : a.asOf ? `wpisane ${fmtDay(a.asOf)}` : ''}</span></span>
@@ -775,10 +785,14 @@ function assetsHTML() {
   const inv = list.filter((a) => a.kind !== 'account');
   const sumOf = (l) => l.reduce((s, a) => s + (a.value || 0), 0);
   return `<section class="panel panel-assets">
-    <div class="panel-head"><h2>Majątek</h2><button class="text-btn" data-newasset>Dodaj</button></div>
+    <div class="panel-head"><h2>Majątek${debts.length ? ' netto' : ''}</h2><button class="text-btn" data-newasset>Dodaj</button></div>
     <p class="assets-total">${splitMoney(total)}<span class="cur">zł</span></p>
     ${accounts.length ? `<div class="asset-group"><p class="asset-group-head"><span>Konta</span><span>${moneyNum(sumOf(accounts))}</span></p>${accounts.map(row).join('')}</div>` : ''}
     ${inv.length ? `<div class="asset-group"><p class="asset-group-head"><span>Inwestycje</span><span>${moneyNum(sumOf(inv))}</span></p>${inv.map(row).join('')}</div>` : ''}
+    ${debts.length ? `<div class="asset-group"><p class="asset-group-head"><span>Do spłaty</span><span class="is-warn">−${moneyNum(debtSum)}</span></p>${debts.map((d) => `<button class="asset-row" data-rec="${d.id}">
+      <span class="asset-ic">${d.emoji || '📱'}</span>
+      <span class="tx-body"><span class="tx-title">${esc(d.name)}</span><span class="tx-sub">zostało ${d.left} × ${moneyNum(d.per)} zł, do ${MONTH_NOM[+d.endsOn.slice(5) - 1].toLowerCase()} ${d.endsOn.slice(0, 4)}</span></span>
+      <span class="asset-val is-warn">−${moneyNum(d.value)}</span></button>`).join('')}</div>` : ''}
     ${!list.length ? '<p class="quiet">Zaimportuj wyciąg, żeby zobaczyć salda kont, albo dodaj pozycję ręcznie.</p>' : ''}
   </section>`;
 }
@@ -834,6 +848,129 @@ $('#asset-delete').addEventListener('click', async () => {
   if (!ASSET.editing || !confirm(`Usunąć „${ASSET.editing.name}” z majątku?`)) return;
   hideSheets();
   try { await deleteDoc(userDoc('assets', ASSET.editing.id)); toast('Usunięto'); } catch (e) { handleDbError(e); }
+});
+
+// ---------- Koszty stałe i prognoza ----------
+const ym = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+const monthsLeft = (endsOn) => {
+  // ile płatności zostało od przyszłego miesiąca do endsOn (włącznie)
+  if (!endsOn) return null;
+  const n = new Date();
+  const [ey, em] = endsOn.split('-').map(Number);
+  return Math.max(0, (ey - n.getFullYear()) * 12 + (em - 1 - n.getMonth()));
+};
+const recMonthly = (r) => Math.round(r.amount / (r.every || 1));
+const recActiveIn = (r, ymStr) => !r.endsOn || ymStr <= r.endsOn;
+
+function debtsList() {
+  return S.recurring.filter((r) => r.endsOn).map((r) => ({ r, left: monthsLeft(r.endsOn) })).filter((x) => x.left > 0)
+    .map((x) => ({ id: x.r.id, name: x.r.name, emoji: x.r.emoji, left: x.left, value: x.left * x.r.amount, per: x.r.amount, endsOn: x.r.endsOn }));
+}
+
+function variableAverages() {
+  // średnie wydatki zmienne z ostatnich 6 pełnych miesięcy, bez kosztów stałych i jednorazowych > 1000 zł
+  const n = new Date();
+  const months = [];
+  for (let i = 6; i >= 1; i--) months.push(ym(new Date(n.getFullYear(), n.getMonth() - i, 1)));
+  const set = new Set(months);
+  const matches = S.recurring.map((r) => r.match).filter(Boolean);
+  const isFixed = (t) => matches.some((m) => merchantKey(t.merchant || '').includes(m));
+  const exp = (S.all || []).filter((t) => t.type === 'expense' && set.has(t.date.slice(0, 7)) && !isFixed(t) && t.amount <= 100000);
+  const byCat = new Map();
+  exp.forEach((t) => byCat.set(t.categoryId, (byCat.get(t.categoryId) || 0) + t.amount));
+  const rows = [...byCat.entries()].map(([id, s]) => ({ cat: catById(id), id, avg: Math.round(s / 6) })).filter((r) => r.avg >= 500).sort((a, b) => b.avg - a.avg);
+  const inc = (S.all || []).filter((t) => t.type === 'income' && set.has(t.date.slice(0, 7)));
+  return { months, rows, total: rows.reduce((s, r) => s + r.avg, 0), income: Math.round(inc.reduce((s, t) => s + t.amount, 0) / 6) };
+}
+
+function forecastHTML() {
+  const rec = [...S.recurring].sort((a, b) => recMonthly(b) - recMonthly(a));
+  const fixedNow = rec.filter((r) => recActiveIn(r, ym(new Date(new Date().getFullYear(), new Date().getMonth() + 1, 1)))).reduce((s, r) => s + recMonthly(r), 0);
+  const v = variableAverages();
+  const n = new Date();
+  const next = [];
+  for (let i = 1; i <= 9; i++) next.push(new Date(n.getFullYear(), n.getMonth() + i, 1));
+  const ends = (r) => r.endsOn ? `do ${MONTH_NOM[+r.endsOn.slice(5) - 1].toLowerCase()} ${r.endsOn.slice(0, 4)} (zostało ${monthsLeft(r.endsOn)})` : r.every === 12 ? 'co rok' : 'bez końca';
+  const vLabel = `${MONTH_NOM[+v.months[0].slice(5) - 1].toLowerCase()}–${MONTH_NOM[+v.months[5].slice(5) - 1].toLowerCase()}`;
+
+  return `<section class="panel panel-forecast">
+    <div class="panel-head"><h2>Czego się spodziewać co miesiąc</h2><button class="text-btn" data-newrec>Dodaj koszt stały</button></div>
+    <div class="fc-totals">
+      <div><p class="quiet">Koszty stałe</p><p class="fc-num">${moneyNum(fixedNow)}</p></div>
+      <div class="fc-plus">+</div>
+      <div><p class="quiet">Codzienne (średnio)</p><p class="fc-num">${moneyNum(v.total)}</p></div>
+      <div class="fc-plus">=</div>
+      <div><p class="quiet">Razem miesięcznie</p><p class="fc-num fc-strong">${moneyNum(fixedNow + v.total)}<span class="cur">zł</span></p></div>
+    </div>
+
+    <div class="two-col fc-cols">
+      <div>
+        <h3 class="sub-h">Koszty stałe</h3>
+        <div class="fc-list">${rec.map((r) => `<button class="fc-row" data-rec="${r.id}">
+          <span class="asset-ic">${r.emoji || '📌'}</span>
+          <span class="tx-body"><span class="tx-title">${esc(r.name)}</span><span class="tx-sub">${r.every === 12 ? `${moneyNum(r.amount)} zł raz w roku, ` : ''}${ends(r)}${r.approx ? ', kwota średnia' : ''}</span></span>
+          <span class="num strong">${moneyNum(recMonthly(r))}</span>
+        </button>`).join('') || '<p class="quiet">Brak kosztów stałych.</p>'}</div>
+      </div>
+      <div>
+        <h3 class="sub-h">Codzienne wydatki, średnio (${vLabel})</h3>
+        <div class="fc-list">${v.rows.map((r) => `<div class="fc-row is-static">
+          <span class="asset-ic" style="background:color-mix(in srgb, ${r.cat.color} 20%, transparent)">${r.cat.emoji}</span>
+          <span class="tx-body"><span class="tx-title">${esc(r.cat.name)}</span></span>
+          <span class="num strong">${moneyNum(r.avg)}</span></div>`).join('')}</div>
+        <p class="quiet small">Bez kosztów stałych i jednorazowych zakupów powyżej 1000 zł.</p>
+      </div>
+    </div>
+
+    <h3 class="sub-h">Prognoza na 9 miesięcy</h3>
+    <div class="fc-table">
+      <div class="fc-tr fc-th"><span>Miesiąc</span><span>Stałe</span><span>Codzienne</span><span>Razem</span><span class="hide-s">Wpływy (średnio)</span><span class="hide-s">Zostanie</span></div>
+      ${next.map((d) => {
+        const key = ym(d);
+        const fixed = rec.filter((r) => recActiveIn(r, key)).reduce((s, r) => s + recMonthly(r), 0);
+        const tot = fixed + v.total;
+        const left = v.income - tot;
+        return `<div class="fc-tr"><span>${MONTH_NOM[d.getMonth()]} ${d.getFullYear()}</span><span class="num">${moneyNum(fixed)}</span><span class="num">${moneyNum(v.total)}</span><span class="num strong">${moneyNum(tot)}</span><span class="num quiet hide-s">${moneyNum(v.income)}</span><span class="num hide-s ${left >= 0 ? 'is-in' : 'is-warn'}">${left >= 0 ? '+' : '−'}${moneyNum(Math.abs(left))}</span></div>`;
+      }).join('')}
+    </div>
+    <p class="quiet small">Wpływy to średnia z ostatnich 6 miesięcy (${moneyNum(v.income)} zł). Raty znikają z prognozy po ostatniej płatności. Kliknij koszt stały, żeby zmienić kwotę lub datę końca.</p>
+  </section>`;
+}
+
+const REC = { editing: null, every: 1 };
+function setRecEvery(e) {
+  REC.every = e;
+  document.querySelectorAll('#rec-every button').forEach((b) => b.classList.toggle('active', +b.dataset.every === e));
+}
+document.querySelectorAll('#rec-every button').forEach((b) => b.addEventListener('click', () => setRecEvery(+b.dataset.every)));
+function openRecSheet(r) {
+  REC.editing = r || null;
+  $('#rec-title').textContent = r ? 'Edytuj koszt stały' : 'Nowy koszt stały';
+  $('#rec-emoji').value = r?.emoji || '';
+  $('#rec-name').value = r?.name || '';
+  $('#rec-amount').value = r ? (r.amount / 100).toFixed(2).replace('.', ',') : '';
+  $('#rec-ends').value = r?.endsOn || '';
+  $('#rec-delete').classList.toggle('hidden', !r);
+  setRecEvery(r?.every || 1);
+  showSheet($('#rec-sheet'));
+}
+$('#rec-cancel').addEventListener('click', hideSheets);
+$('#rec-save').addEventListener('click', async () => {
+  const name = $('#rec-name').value.trim();
+  const amount = parseAmount($('#rec-amount').value);
+  if (!name || !amount) { toast('Podaj nazwę i kwotę'); return; }
+  const data = { name, emoji: $('#rec-emoji').value.trim() || '📌', amount, every: REC.every, endsOn: $('#rec-ends').value || null };
+  hideSheets();
+  try {
+    if (REC.editing) await updateDoc(userDoc('recurring', REC.editing.id), { ...data, approx: false });
+    else await addDoc(userCol('recurring'), { ...data, match: merchantKey(name) || null, order: S.recurring.length });
+    toast('Zapisano');
+  } catch (e) { handleDbError(e); }
+});
+$('#rec-delete').addEventListener('click', async () => {
+  if (!REC.editing || !confirm(`Usunąć „${REC.editing.name}” z kosztów stałych?`)) return;
+  hideSheets();
+  try { await deleteDoc(userDoc('recurring', REC.editing.id)); toast('Usunięto'); } catch (e) { handleDbError(e); }
 });
 
 // ---------- Podsumowanie ----------
@@ -935,6 +1072,8 @@ function renderSummary() {
         <div><dt>Stopa oszczędzania</dt><dd>${I ? Math.round((saved / I) * 100) : 0}%</dd></div>
       </dl>
     </section>
+
+    ${forecastHTML()}
 
     <section class="panel">
       <h2>Na co idzie najwięcej</h2>

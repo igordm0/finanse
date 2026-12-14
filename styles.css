@@ -366,3 +366,22 @@ button.sum-tr:hover { background: var(--ink-3); }
   .sum-stats div:nth-child(3) { border-left: 1px solid var(--line); padding-left: 14px; }
 }
 @media (min-width: 980px) { .sum-hero { grid-template-columns: 1fr; } }
+
+/* ---------- Koszty stałe i prognoza ---------- */
+.panel-forecast { margin-bottom: 14px; }
+.fc-totals { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 14px; margin-bottom: 10px; }
+.fc-totals p { margin: 0; }
+.fc-num { font-family: var(--display); font-weight: 600; font-size: 24px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.fc-strong { font-size: 34px; font-weight: 700; color: var(--ochre); }
+.fc-strong .cur { font-size: .5em; margin-left: .2em; }
+.fc-plus { font-family: var(--display); font-size: 24px; color: var(--quiet); padding-bottom: 2px; }
+.fc-cols { margin: 10px 0 4px; }
+.sub-h { font-family: var(--display); font-size: 15px; font-weight: 600; margin: 8px 0 6px; color: var(--paper); }
+.fc-list { display: flex; flex-direction: column; }
+.fc-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 7px 8px; margin: 0 -8px; border-radius: 12px; }
+button.fc-row:hover { background: var(--ink-3); }
+.fc-table { display: flex; flex-direction: column; margin-bottom: 10px; }
+.fc-tr { display: grid; grid-template-columns: minmax(0, 1.3fr) 1fr 1fr 1fr; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); align-items: center; }
+.fc-th { color: var(--quiet); font-size: 12.5px; border-top: 0; }
+.fc-th span:nth-child(n+2) { text-align: right; }
+@media (min-width: 640px) { .fc-tr { grid-template-columns: minmax(0, 1.3fr) repeat(5, 1fr); } }

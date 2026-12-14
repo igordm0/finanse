@@ -140,6 +140,29 @@
     </div>
   </section>
 
+  <!-- Arkusz kosztu stałego -->
+  <section id="rec-sheet" class="sheet hidden" aria-modal="true" role="dialog">
+    <div class="sheet-handle"></div>
+    <h3 id="rec-title">Nowy koszt stały</h3>
+    <div class="row2">
+      <label class="field emoji-field"><span>Ikona</span><input type="text" id="rec-emoji" maxlength="4" placeholder="📺"></label>
+      <label class="field grow"><span>Nazwa</span><input type="text" id="rec-name" maxlength="40" placeholder="np. Netflix"></label>
+    </div>
+    <div class="row2">
+      <label class="field grow"><span>Kwota (zł)</span><input type="text" id="rec-amount" inputmode="decimal" placeholder="0,00"></label>
+      <label class="field grow"><span>Ostatnia płatność (opcjonalnie)</span><input type="month" id="rec-ends"></label>
+    </div>
+    <div class="seg" id="rec-every">
+      <button data-every="1" class="active">Co miesiąc</button>
+      <button data-every="12">Co rok</button>
+    </div>
+    <div class="sheet-actions">
+      <button id="rec-delete" class="btn btn-danger hidden">Usuń</button>
+      <button id="rec-cancel" class="btn btn-ghost">Anuluj</button>
+      <button id="rec-save" class="btn btn-primary">Zapisz</button>
+    </div>
+  </section>
+
   <div id="toast" class="toast hidden"></div>
 
   <script type="module" src="app.js"></script>
