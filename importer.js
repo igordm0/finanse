@@ -40,6 +40,17 @@ export function guessCategory(row, cats) {
   return null;
 }
 
+// --- czyszczenie tytułów przelewów z szumu bankowego ---
+export function cleanNote(t) {
+  let s = String(t || '')
+    .replace(/\s*OD:\s*\d+\s*DO:\s*\S+/gi, '')
+    .replace(/\b(MOBILE TRANSFER|PRZELEW NA TELEFON|PRZELEW ŚRODKÓW|PRZELEW IKO NA NUMER RACHUNKU|PRZELEW WYCHODZĄCY|PRZELEW PRZYCHODZĄCY)\b/gi, '')
+    .replace(/\b\d{3,}\*+\d+\b\.?/g, '')
+    .replace(/\b\d{9,}\b/g, '')
+    .replace(/\s{2,}/g, ' ').replace(/^[\s.,:;-]+|[\s.,:;-]+$/g, '').trim();
+  return s.length < 2 ? '' : s;
+}
+
 // --- CSV ---
 export function decodeFile(buf) {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { return new TextDecoder('windows-1250').decode(buf); }
@@ -134,7 +145,7 @@ export function parsePKO(rows, ownName = '') {
       kind,
       bankType,
       merchant: kind === 'cash' ? (type === 'expense' ? 'Wypłata gotówki' : 'Wpłata gotówki') : merchant,
-      title: /^[\d\sA-Z]{12,}$/.test(title) ? '' : title,
+      title: /^[\d\sA-Z]{12,}$/.test(title) ? '' : cleanNote(title),
       key: kind === 'cash' ? 'gotowka' : merchantKey(merchant) || merchantKey(bankType),
     });
   }

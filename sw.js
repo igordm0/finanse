@@ -1,5 +1,5 @@
 // Service worker: aplikacja otwiera się błyskawicznie i działa offline.
-const CACHE = 'finanse-v1.1.1';
+const CACHE = 'finanse-v1.2.0';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'importer.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {

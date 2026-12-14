@@ -9,7 +9,7 @@ import {
   collection, doc, addDoc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot,
   query, where, orderBy, serverTimestamp, writeBatch,
 } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js';
-import { parseBankFile, guessCategory, merchantKey } from './importer.js';
+import { parseBankFile, guessCategory, merchantKey, cleanNote } from './importer.js';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyBreFp1ZUyvBb-KhK8VKbHpws3nHxK9DM8',
@@ -20,7 +20,7 @@ const firebaseConfig = {
   appId: '1:22934822071:web:db0f5d8a436cc8ed3a4132',
 };
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 
 const fbApp = initializeApp(firebaseConfig);
 const auth = getAuth(fbApp);
@@ -29,7 +29,8 @@ const db = initializeFirestore(fbApp, {
 });
 
 // ---------- Domyślne kategorie ----------
-const COLORS = ['#ff6b6b', '#ffb547', '#ffd93d', '#3ddc97', '#2ec4b6', '#4f8cff', '#6a5cff', '#c77dff', '#ff7eb6', '#8b95a5'];
+const PALETTE = ['#e8a33d', '#7fd1a8', '#8c9cf0', '#d9695f', '#5fb3c9', '#c48ad8', '#d8c46a', '#e48fb2', '#9db86b', '#6fc2b0', '#b9a1e8', '#e0876a', '#a7c4d9', '#c9b07a', '#88b8f0', '#9aa8a2'];
+const COLORS = PALETTE.slice(0, 12);
 const DEFAULT_CATS = [
   ['expense', '🛒', 'Zakupy spożywcze', '#3ddc97'],
   ['expense', '🍔', 'Jedzenie na mieście', '#ffb547'],
@@ -81,8 +82,13 @@ if (params.has('amount') || params.has('add')) {
 
 // ---------- Pomocnicze ----------
 const $ = (s) => document.querySelector(s);
-const fmtPLN = new Intl.NumberFormat('pl-PL', { style: 'currency', currency: 'PLN' });
-const money = (g) => fmtPLN.format((g || 0) / 100);
+// 2452,22 -> "2 452,22" (z grupowaniem także dla 4 cyfr)
+const moneyNum = (g) => {
+  const v = Math.abs(Math.round(g || 0));
+  const int = String(Math.floor(v / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '\u2009');
+  return `${(g || 0) < 0 ? '−' : ''}${int},${String(v % 100).padStart(2, '0')}`;
+};
+const money = (g) => `${moneyNum(g)} zł`;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = (n) => String(n).padStart(2, '0');
 const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -153,6 +159,7 @@ onAuthStateChanged(auth, async (user) => {
   S.user = user;
   $('#splash').classList.add('hidden');
   if (!user) {
+    $('.login-art').innerHTML = guilloche();
     $('#app').classList.add('hidden');
     $('#login').classList.remove('hidden');
     return;
@@ -193,15 +200,28 @@ async function ensureSeed() {
   const metaRef = userDoc('meta', 'settings');
   const meta = await getDoc(metaRef);
   S.ownName = (meta.exists() && meta.data().ownName) || S.user.displayName || '';
-  if (meta.exists() && meta.data().seeded) return;
+  if (meta.exists() && meta.data().seeded) {
+    if ((meta.data().palette || 1) < 2) {
+      // jednorazowo: kolory kategorii dopasowane do nowego motywu
+      const cs = await getDocs(userCol('categories'));
+      const b = writeBatch(db);
+      for (const type of ['expense', 'income']) {
+        cs.docs.filter((d) => d.data().type === type).sort((a, z) => (a.data().order ?? 0) - (z.data().order ?? 0))
+          .forEach((d, i) => b.update(d.ref, { color: PALETTE[(type === 'income' ? i + 1 : i) % PALETTE.length] }));
+      }
+      b.set(metaRef, { palette: 2 }, { merge: true });
+      await b.commit();
+    }
+    return;
+  }
   const existing = await getDocs(userCol('categories'));
   const batch = writeBatch(db);
   if (existing.empty) {
-    DEFAULT_CATS.forEach(([type, emoji, name, color], i) => {
-      batch.set(doc(userCol('categories')), { type, emoji, name, color, order: i, hidden: false });
+    DEFAULT_CATS.forEach(([type, emoji, name], i) => {
+      batch.set(doc(userCol('categories')), { type, emoji, name, color: PALETTE[i % PALETTE.length], order: i, hidden: false });
     });
   }
-  batch.set(metaRef, { seeded: true, createdAt: serverTimestamp() }, { merge: true });
+  batch.set(metaRef, { seeded: true, palette: 2, createdAt: serverTimestamp() }, { merge: true });
   await batch.commit();
 }
 
@@ -217,6 +237,7 @@ function subscribeMonth() {
       if (a.date !== b.date) return a.date < b.date ? 1 : -1;
       return (b.createdAt?.seconds || Infinity) - (a.createdAt?.seconds || Infinity);
     });
+    if (S.trend) { const cur = S.trend.find((x) => x.y === y && x.m === m); if (cur) { const tt = totals(S.tx); cur.exp = tt.exp; cur.inc = tt.inc; } }
     render();
   }, handleDbError);
 
@@ -226,6 +247,23 @@ function subscribeMonth() {
   getDocs(query(userCol('transactions'), where('date', '>=', pf), where('date', '<=', pt)))
     .then((snap) => { S.prevTx = snap.docs.map((d) => d.data()); render(); })
     .catch(() => { S.prevTx = []; });
+
+  // Trend: 12 miesięcy kończących się na oglądanym
+  const sd = new Date(y, m - 11, 1);
+  const [tf] = monthRange(sd.getFullYear(), sd.getMonth());
+  getDocs(query(userCol('transactions'), where('date', '>=', tf), where('date', '<=', to)))
+    .then((snap) => {
+      const months = [];
+      for (let i = 0; i < 12; i++) { const d = new Date(y, m - 11 + i, 1); months.push({ y: d.getFullYear(), m: d.getMonth(), exp: 0, inc: 0 }); }
+      snap.docs.forEach((d) => {
+        const t = d.data();
+        const mo = months.find((x) => t.date.startsWith(`${x.y}-${pad(x.m + 1)}`));
+        if (!mo) return;
+        if (t.type === 'expense') mo.exp += t.amount; else if (t.type === 'income') mo.inc += t.amount;
+      });
+      S.trend = months;
+      if (S.view === 'home') render();
+    }).catch(() => {});
 }
 
 function changeMonth(delta) {
@@ -269,10 +307,42 @@ function byCategory(list, type = 'expense') {
 }
 
 // ---------- Renderowanie ----------
+const MONTH_LOC = ['styczniu', 'lutym', 'marcu', 'kwietniu', 'maju', 'czerwcu', 'lipcu', 'sierpniu', 'wrześniu', 'październiku', 'listopadzie', 'grudniu'];
+const MONTH_SHORT = ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'];
+const MONTH_NOM = ['Styczeń', 'Luty', 'Marzec', 'Kwiecień', 'Maj', 'Czerwiec', 'Lipiec', 'Sierpień', 'Wrzesień', 'Październik', 'Listopad', 'Grudzień'];
+
+// Gilosz – rozeta jak zabezpieczenie na banknocie (rysowana raz)
+let guillocheSVG = '';
+function guilloche() {
+  if (guillocheSVG) return guillocheSVG;
+  const curve = (R, r, d, turns, steps) => {
+    let p = '';
+    for (let i = 0; i <= steps; i++) {
+      const t = (i / steps) * Math.PI * 2 * turns;
+      const x = (R - r) * Math.cos(t) + d * Math.cos(((R - r) / r) * t);
+      const y = (R - r) * Math.sin(t) - d * Math.sin(((R - r) / r) * t);
+      p += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1);
+    }
+    return p;
+  };
+  const paths = [
+    [curve(150, 37.5, 88, 3, 1400), 0.16],
+    [curve(150, 46.875, 70, 16, 2600), 0.09],
+    [curve(110, 27.5, 60, 3, 1000), 0.12],
+  ].map(([d, o]) => `<path d="${d}" fill="none" stroke="currentColor" stroke-width=".7" opacity="${o}"/>`).join('');
+  guillocheSVG = `<svg class="guilloche" viewBox="-250 -250 500 500" aria-hidden="true">${paths}</svg>`;
+  return guillocheSVG;
+}
+
+const splitMoney = (g) => {
+  const [int, dec] = moneyNum(g).split(',');
+  return `${int}<span class="dec">,${dec}</span>`;
+};
+
 function render() {
   if (!S.user) return;
-  const label = new Date(S.month.y, S.month.m, 1).toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' });
-  $('#month-label').textContent = label;
+  $('#month-label').textContent = `${MONTH_NOM[S.month.m]} ${S.month.y}`;
+  document.body.dataset.view = S.view;
   const v = $('#view');
   if (S.view === 'home') v.innerHTML = renderHome();
   else if (S.view === 'history') renderHistory(v);
@@ -285,78 +355,123 @@ function render() {
 function txRow(t) {
   if (t.type === 'transfer') {
     const cash = t.kind === 'cash';
-    return `<button class="tx" data-tx="${t.id}" style="opacity:.6">
-      <div class="ic" style="background:#8b95a522">${cash ? '💵' : '⇄'}</div>
-      <div><div class="t1">${cash ? esc(t.merchant || 'Gotówka') : 'Przelew własny'}</div><div class="t2">${esc([cash ? '' : t.merchant, t.account].filter(Boolean).join(' · ')) || '&nbsp;'}</div></div>
-      <div class="a muted">${t.amountSign === '+' ? '+' : '−'}${money(t.amount)}</div>
+    return `<button class="tx is-transfer" data-tx="${t.id}">
+      <span class="tx-ic">${cash ? '💵' : '⇄'}</span>
+      <span class="tx-body"><span class="tx-title">${cash ? esc(t.merchant || 'Gotówka') : 'Przelew własny'}</span>
+        <span class="tx-sub">${esc(cash ? (t.account || '') : t.merchant || '')}</span></span>
+      <span class="tx-amt">${t.amountSign === '+' ? '+' : '−'}${moneyNum(t.amount)}</span>
     </button>`;
   }
   const c = catById(t.categoryId);
-  const sign = t.type === 'income' ? '+' : '−';
-  const cls = t.type === 'income' ? 'income-c' : '';
-  const sub = [t.note || t.merchant, t.source === 'applepay' ? 'Apple Pay' : '', t.account || ''].filter(Boolean).join(' · ');
+  const title = t.merchant || t.note || c.name;
+  const note = t.source === 'import' ? cleanNote(t.note) : t.note;
+  const sub = t.merchant && note && note !== t.merchant ? `${c.name} — ${prettyName(note)}` : c.name;
+  const tag = t.source === 'applepay' ? 'Apple Pay' : (t.account || '');
   return `<button class="tx" data-tx="${t.id}">
-    <div class="ic" style="background:${c.color}22">${c.emoji}</div>
-    <div><div class="t1">${esc(c.name)}</div><div class="t2">${esc(sub) || '&nbsp;'}</div></div>
-    <div class="a ${cls}">${sign}${money(t.amount)}</div>
+    <span class="tx-ic" style="--c:${c.color}">${c.emoji}</span>
+    <span class="tx-body"><span class="tx-title">${esc(prettyName(title))}</span><span class="tx-sub">${esc(sub)}</span></span>
+    <span class="tx-amt ${t.type === 'income' ? 'is-in' : ''}">${t.type === 'income' ? '+' : '−'}${moneyNum(t.amount)}${tag ? `<span class="tx-tag">${esc(tag)}</span>` : ''}</span>
   </button>`;
+}
+
+// "ZABKA Z9925 K.2" -> "Zabka Z9925 K.2"; nazwy pisane wielkimi literami robią się czytelne
+function prettyName(s) {
+  if (!s || s !== s.toUpperCase() || s.length < 4) return s;
+  return s.toLowerCase().replace(/(^|[\s\-(])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+}
+
+function trendHTML() {
+  const data = S.trend || [];
+  if (!data.length) return '<p class="quiet">Ładuję…</p>';
+  const max = Math.max(...data.map((d) => d.exp), 1);
+  const short = (g) => g >= 100000 ? (g / 100000).toFixed(1).replace('.', ',') + ' tys.' : String(Math.round(g / 100));
+  const avg = data.filter((d) => d.exp).reduce((s, d, _, a) => s + d.exp / a.length, 0);
+  return `<div class="trend" style="--avg:${(avg / max) * 100}%">
+    ${data.map((d) => {
+      const cur = d.y === S.month.y && d.m === S.month.m;
+      return `<button class="trend-col ${cur ? 'is-cur' : ''}" data-month="${d.y}-${d.m}" title="${MONTH_NOM[d.m]} ${d.y}: ${money(d.exp)}">
+        <span class="trend-val">${d.exp && (cur || d.exp === max) ? short(d.exp) : ''}</span>
+        <span class="trend-bar" style="height:${Math.max(2, (d.exp / max) * 100)}%"></span>
+        <span class="trend-lbl">${MONTH_SHORT[d.m]}</span>
+      </button>`;
+    }).join('')}
+    <span class="trend-avg" title="Średnia: ${money(avg)}"></span>
+  </div>
+  <p class="quiet">Średnio ${money(Math.round(avg))} miesięcznie. Kliknij słupek, żeby przejść do miesiąca.</p>`;
 }
 
 function renderHome() {
   const { exp, inc, bal } = totals(S.tx);
-  const prev = totals(S.prevTx);
   const n = new Date();
   const isCurrent = S.month.y === n.getFullYear() && S.month.m === n.getMonth();
+  // bieżący miesiąc porównujemy z tym samym okresem poprzedniego
+  const prev = totals(isCurrent ? S.prevTx.filter((t) => +t.date.slice(8, 10) <= n.getDate()) : S.prevTx);
   const days = isCurrent ? n.getDate() : daysInMonth(S.month.y, S.month.m);
+  const pm = (S.month.m + 11) % 12;
   let delta = '';
-  if (prev.exp > 0) {
+  if (prev.exp > 0 && exp > 0) {
     const pct = Math.round(((exp - prev.exp) / prev.exp) * 100);
-    delta = `<div class="delta ${pct > 0 ? 'up' : 'down'}">${pct > 0 ? '▲' : '▼'} ${Math.abs(pct)}% vs poprzedni miesiąc (${money(prev.exp)})</div>`;
+    delta = pct === 0 ? `Tyle samo co w ${MONTH_LOC[pm]}${isCurrent ? ' do tego dnia' : ''}`
+      : `O ${Math.abs(pct)}% ${pct > 0 ? 'więcej' : 'mniej'} niż w ${MONTH_LOC[pm]}${isCurrent ? ` do ${n.getDate()}. dnia` : ''}`;
   }
   const cats = byCategory(S.tx);
-  const maxSum = cats[0]?.sum || 1;
-  const catHtml = cats.length ? cats.map(({ cat, sum }) => `
-    <div class="bar-row">
-      <div class="emoji">${cat.emoji}</div>
-      <div><div class="name"><span>${esc(cat.name)}</span><span class="pct">${Math.round((sum / (exp || 1)) * 100)}%</span></div>
-      <div class="bar"><i style="width:${Math.max(3, (sum / maxSum) * 100)}%;background:${cat.color}"></i></div></div>
-      <div class="amt">${money(sum)}</div>
-    </div>`).join('') : '<div class="muted">Brak wydatków w tym miesiącu.</div>';
+  const strip = cats.map(({ cat, sum, id }) => `<span class="strip-seg" data-fcatgo="${id}" style="flex:${sum};--c:${cat.color}" title="${esc(cat.name)}: ${money(sum)}"></span>`).join('');
+  const catRows = cats.map(({ cat, sum, id }) => `
+    <button class="cat-row" data-fcatgo="${id}">
+      <span class="dot" style="--c:${cat.color}"></span>
+      <span class="cat-row-name">${cat.emoji} ${esc(cat.name)}</span>
+      <span class="cat-row-pct">${Math.max(1, Math.round((sum / (exp || 1)) * 100))}%</span>
+      <span class="cat-row-amt">${moneyNum(sum)}</span>
+    </button>`).join('');
+  const recent = S.tx.filter((t) => t.type !== 'transfer').slice(0, 8);
 
-  const recent = S.tx.slice(0, 6);
-  return `
-    <section class="card hero">
-      <div class="label">Wydatki w tym miesiącu</div>
-      <div class="big expense-c">${money(exp)}</div>
-      ${delta}
-      <div class="stats">
-        <div class="stat"><div class="k">Przychody</div><div class="v income-c">${money(inc)}</div></div>
-        <div class="stat"><div class="k">Bilans</div><div class="v ${bal >= 0 ? 'income-c' : 'expense-c'}">${money(bal)}</div></div>
-        <div class="stat"><div class="k">Średnio / dzień</div><div class="v">${money(Math.round(exp / days))}</div></div>
-      </div>
+  return `<div class="home">
+    <section class="hero">
+      ${guilloche()}
+      <p class="hero-label">Wydane w ${MONTH_LOC[S.month.m]}</p>
+      <p class="hero-amount">${splitMoney(exp)}<span class="cur">zł</span></p>
+      ${delta ? `<p class="hero-delta ${exp > prev.exp ? 'is-up' : 'is-down'}">${delta}</p>` : ''}
+      <dl class="hero-stats">
+        <div><dt>Wpływy</dt><dd class="is-in">${moneyNum(inc)}</dd></div>
+        <div><dt>Zostało</dt><dd class="${bal >= 0 ? 'is-in' : 'is-warn'}">${bal < 0 ? '−' : ''}${moneyNum(Math.abs(bal))}</dd></div>
+        <div><dt>Dziennie</dt><dd>${moneyNum(Math.round(exp / days))}</dd></div>
+      </dl>
     </section>
-    <section class="card"><h3>Na co idą pieniądze</h3>${catHtml}</section>
-    <section class="card">
-      <div class="section-title"><h3>Ostatnie</h3>${S.tx.length > 6 ? '<button class="link-btn" data-goto="history">Wszystkie →</button>' : ''}</div>
-      ${recent.length ? `<div class="tx-list" style="margin-top:8px">${recent.map(txRow).join('')}</div>`
-        : '<div class="empty"><div class="e">🧾</div>Nic tu jeszcze nie ma.<br>Dodaj pierwszy wydatek przyciskiem <b>+</b></div>'}
-    </section>`;
+
+    <section class="panel panel-trend">
+      <h2>Ostatnie 12 miesięcy</h2>
+      ${trendHTML()}
+    </section>
+
+    <section class="panel panel-cats">
+      <h2>Na co poszło</h2>
+      ${cats.length ? `<div class="strip">${strip}</div><div class="cat-rows">${catRows}</div>`
+        : '<p class="quiet">W tym miesiącu nie ma jeszcze wydatków. Dodaj pierwszy przyciskiem „Dodaj”.</p>'}
+    </section>
+
+    <section class="panel panel-recent">
+      <div class="panel-head"><h2>Ostatnie operacje</h2>${S.tx.length > 8 ? '<button class="text-btn" data-goto="history">Cała historia</button>' : ''}</div>
+      ${recent.length ? `<div class="tx-list">${recent.map(txRow).join('')}</div>`
+        : '<p class="quiet">Brak operacji w tym miesiącu.</p>'}
+    </section>
+  </div>`;
 }
 
 function renderHistory(v) {
   const ids = [...new Set(S.tx.filter((t) => t.type !== 'transfer').map((t) => t.categoryId))];
   const usedCats = ids.map(catById);
-  v.innerHTML = `
-    <input class="search" id="h-search" placeholder="🔍 Szukaj w notatkach i sklepach…" value="${esc(S.filter.q)}">
+  v.innerHTML = `<div class="page">
+    <h1 class="page-title">Historia</h1>
+    <input class="search" id="h-search" type="search" placeholder="Szukaj sklepu, notatki, kategorii" value="${esc(S.filter.q)}">
     <div class="chips">
-      ${[['all', 'Wszystko'], ['expense', 'Wydatki'], ['income', 'Przychody'], ['transfer', 'Przelewy własne']].map(([k, l]) =>
-        `<button class="chip ${S.filter.type === k ? 'active' : ''}" data-ftype="${k}">${l}</button>`).join('')}
+      ${[['all', 'Wszystko'], ['expense', 'Wydatki'], ['income', 'Wpływy'], ['transfer', 'Przelewy własne']].map(([k, l]) =>
+        `<button class="chip ${S.filter.type === k ? 'is-on' : ''}" data-ftype="${k}">${l}</button>`).join('')}
     </div>
     ${ids.length > 1 ? `<div class="chips">
-      <button class="chip ${!S.filter.cat ? 'active' : ''}" data-fcat="">Wszystkie kategorie</button>
-      ${ids.map((id, i) => `<button class="chip ${S.filter.cat === id ? 'active' : ''}" data-fcat="${id}">${usedCats[i].emoji} ${esc(usedCats[i].name)}</button>`).join('')}
+      <button class="chip ${!S.filter.cat ? 'is-on' : ''}" data-fcat="">Każda kategoria</button>
+      ${ids.map((id, i) => `<button class="chip ${S.filter.cat === id ? 'is-on' : ''}" data-fcat="${id}">${usedCats[i].emoji} ${esc(usedCats[i].name)}</button>`).join('')}
     </div>` : ''}
-    <div id="h-list"></div>`;
+    <div id="h-list"></div></div>`;
   renderHistoryList();
 }
 
@@ -369,14 +484,11 @@ function renderHistoryList() {
     (!S.filter.cat || t.categoryId === S.filter.cat) &&
     (!q || merchantKey(`${t.note || ''} ${t.merchant || ''} ${catById(t.categoryId).name}`).includes(q)));
   if (!list.length) {
-    box.innerHTML = '<div class="empty"><div class="e">🔎</div>Brak transakcji.</div>';
+    box.innerHTML = '<p class="quiet">Nic nie pasuje do filtrów. Zmień miesiąc albo wyczyść wyszukiwanie.</p>';
     return;
   }
   const { exp, inc } = totals(list);
-  let html = `<div class="card" style="display:flex;justify-content:space-around;padding:12px">
-    <div><div class="muted" style="font-size:12px">Wydatki</div><b class="expense-c">${money(exp)}</b></div>
-    <div><div class="muted" style="font-size:12px">Przychody</div><b class="income-c">${money(inc)}</b></div>
-    <div><div class="muted" style="font-size:12px">Pozycji</div><b>${list.length}</b></div></div><div class="tx-list">`;
+  let html = `<p class="sum-line"><span>${list.length} operacji</span><span>wydatki <b>${moneyNum(exp)}</b></span>${inc ? `<span>wpływy <b class="is-in">${moneyNum(inc)}</b></span>` : ''}</p><div class="tx-list">`;
   let lastDate = null;
   for (const t of list) {
     if (t.date !== lastDate) {
@@ -384,7 +496,7 @@ function renderHistoryList() {
       const dayExp = list.filter((x) => x.date === t.date && x.type === 'expense').reduce((s, x) => s + x.amount, 0);
       const d = new Date(t.date + 'T12:00:00');
       const dl = t.date === todayISO() ? 'Dziś' : d.toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long' });
-      html += `<div class="day-head"><span>${dl}</span><span>${dayExp ? '−' + money(dayExp) : ''}</span></div>`;
+      html += `<div class="day-head"><span>${dl}</span><span>${dayExp ? '−' + moneyNum(dayExp) : ''}</span></div>`;
     }
     html += txRow(t);
   }
@@ -397,57 +509,71 @@ function renderCategories() {
   S.tx.forEach((t) => sums.set(t.categoryId, (sums.get(t.categoryId) || 0) + t.amount));
   const block = (type, title) => {
     const list = S.cats.filter((c) => c.type === type && !c.hidden);
-    return `<section class="card">
-      <div class="section-title"><h3>${title}</h3><button class="link-btn" data-newcat="${type}">+ Dodaj</button></div>
-      <div style="margin-top:6px">${list.map((c) => `
+    return `<section class="panel">
+      <div class="panel-head"><h2>${title}</h2><button class="text-btn" data-newcat="${type}">Dodaj kategorię</button></div>
+      <div class="cat-list">${list.map((c) => `
         <button class="cat-item" data-cat="${c.id}">
-          <div class="ic" style="background:${c.color}22">${c.emoji}</div>
-          <div>${esc(c.name)}</div>
-          <div class="sum">${sums.get(c.id) ? money(sums.get(c.id)) : ''}</div>
+          <span class="tx-ic" style="--c:${c.color}">${c.emoji}</span>
+          <span class="cat-item-name">${esc(c.name)}</span>
+          <span class="cat-item-sum">${sums.get(c.id) ? moneyNum(sums.get(c.id)) : ''}</span>
         </button>`).join('')}</div></section>`;
   };
   const hidden = S.cats.filter((c) => c.hidden);
-  return block('expense', 'Kategorie wydatków') + block('income', 'Kategorie przychodów') +
-    (hidden.length ? `<section class="card"><h3>Ukryte</h3>${hidden.map((c) => `
-      <button class="cat-item" data-cat="${c.id}" style="opacity:.55">
-        <div class="ic" style="background:${c.color}22">${c.emoji}</div><div>${esc(c.name)}</div><div class="sum">przywróć</div>
-      </button>`).join('')}</section>` : '');
+  return `<div class="page"><h1 class="page-title">Kategorie</h1>
+    <p class="quiet">Kwoty dotyczą miesiąca: ${MONTH_NOM[S.month.m].toLowerCase()} ${S.month.y}. Kliknij kategorię, żeby zmienić nazwę, ikonę lub kolor.</p>
+    <div class="two-col">${block('expense', 'Wydatki')}${block('income', 'Wpływy')}</div>
+    ${hidden.length ? `<section class="panel"><h2>Ukryte</h2><div class="cat-list">${hidden.map((c) => `
+      <button class="cat-item is-hidden" data-cat="${c.id}">
+        <span class="tx-ic" style="--c:${c.color}">${c.emoji}</span><span class="cat-item-name">${esc(c.name)}</span><span class="cat-item-sum">Przywróć</span>
+      </button>`).join('')}</div></section>` : ''}</div>`;
 }
 
 function renderSettings() {
   const base = location.origin + location.pathname;
-  return `
-    <section class="card">
-      <h3>Konto</h3>
-      <div class="set-row"><div><div>${esc(S.user.displayName || 'Użytkownik')}</div><div class="d">${esc(S.user.email)}</div></div>
-        <button class="btn" id="btn-logout">Wyloguj</button></div>
-    </section>
-    <section class="card">
-      <h3>Apple Pay → automatyczne dodawanie</h3>
-      <p class="muted" style="margin:0 0 10px;font-size:14px">Skróty iOS → Automatyzacja → <b>Transakcja</b> (Wallet) → akcja <b>Otwórz URL</b> z adresem:</p>
-      <div class="code">${esc(base)}?amount=<b>[Kwota]</b>&amp;merchant=<b>[Sprzedawca]</b></div>
-      <p class="muted" style="margin:10px 0 0;font-size:13px">Po płatności aplikacja otworzy się z wpisaną kwotą i sklepem. Kategoria dla danego sklepu zapamiętuje się automatycznie, więc za drugim razem wystarczy kliknąć <b>Zapisz</b>.</p>
-    </section>
-    <section class="card">
-      <h3>Import z banku (CSV)</h3>
-      <p class="muted" style="margin:0 0 10px;font-size:14px">Wgraj historię operacji z PKO lub Revoluta (możesz kilka plików naraz). Aplikacja pominie to, co już wpisałeś ręcznie albo zaimportowałeś wcześniej, i pokaże tylko brakujące transakcje.</p>
-      <label class="field" style="margin-bottom:10px"><span>Twoje imię i nazwisko (do wykrywania przelewów między własnymi kontami)</span>
+  return `<div class="page"><h1 class="page-title">Więcej</h1>
+    <div class="two-col">
+    <section class="panel">
+      <h2>Import z banku</h2>
+      <p class="quiet">Wgraj historię operacji z PKO lub Revoluta (kilka plików naraz). Operacje, które już masz, zostaną pominięte.</p>
+      <label class="field"><span>Imię i nazwisko (po nim rozpoznaję przelewy między Twoimi kontami)</span>
         <input type="text" id="own-name" value="${esc(S.ownName)}" placeholder="Imię Nazwisko"></label>
-      <button class="btn btn-primary btn-block" id="btn-import">📥 Wybierz pliki CSV</button>
+      <button class="btn btn-primary btn-block" id="btn-import">Wybierz pliki CSV</button>
       <input type="file" id="import-file" accept=".csv,text/csv" multiple hidden>
     </section>
-    <section class="card">
-      <h3>Dane</h3>
-      <div class="set-row"><div><div>Kopia zapasowa</div><div class="d">Pobierz wszystkie dane jako plik JSON</div></div>
-        <button class="btn" id="btn-export">Eksport</button></div>
-      <div class="set-row"><div><div>Wersja</div><div class="d">Etap 1 · ${APP_VERSION}</div></div></div>
-    </section>`;
+    <section class="panel">
+      <h2>Apple Pay</h2>
+      <p class="quiet">W Skrótach iOS utwórz automatyzację <b>Transakcja</b> (Wallet) z akcjami <b>Zakoduj URL</b> (Sprzedawca) i <b>Otwórz URL</b>:</p>
+      <div class="code">${esc(base)}?amount=<b>[Kwota]</b>&amp;merchant=<b>[Zakodowany tekst]</b></div>
+      <p class="quiet">Po płatności aplikacja otworzy się z kwotą i sklepem. Kategoria sklepu zapamiętuje się po pierwszym zapisie.</p>
+    </section>
+    <section class="panel">
+      <h2>Konto</h2>
+      <div class="set-row"><div><div>${esc(S.user.displayName || 'Użytkownik')}</div><div class="quiet">${esc(S.user.email)}</div></div>
+        <button class="btn" id="btn-logout">Wyloguj</button></div>
+    </section>
+    <section class="panel">
+      <h2>Dane</h2>
+      <div class="set-row"><div><div>Kopia zapasowa</div><div class="quiet">Wszystkie dane w pliku JSON</div></div>
+        <button class="btn" id="btn-export">Pobierz</button></div>
+      <div class="set-row"><div><div>Wersja</div><div class="quiet">${APP_VERSION}</div></div></div>
+    </section>
+    </div></div>`;
 }
 
 function bindViewEvents(v) {
   v.querySelectorAll('[data-tx]').forEach((b) => b.addEventListener('click', () => openTxSheet({ tx: S.tx.find((t) => t.id === b.dataset.tx) })));
   v.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => document.querySelector(`.tab[data-view="${b.dataset.goto}"]`).click()));
   v.querySelectorAll('[data-ftype]').forEach((b) => b.addEventListener('click', () => { S.filter.type = b.dataset.ftype; render(); }));
+  v.querySelectorAll('[data-fcatgo]').forEach((b) => b.addEventListener('click', () => {
+    S.filter = { type: 'all', cat: b.dataset.fcatgo, q: '' };
+    document.querySelector('.tab[data-view="history"]').click();
+  }));
+  v.querySelectorAll('[data-month]').forEach((b) => b.addEventListener('click', () => {
+    const [yy, mm] = b.dataset.month.split('-').map(Number);
+    if (yy === S.month.y && mm === S.month.m) return;
+    S.month = { y: yy, m: mm }; S.tx = []; S.prevTx = [];
+    subscribeMonth(); render();
+  }));
   v.querySelectorAll('[data-fcat]').forEach((b) => b.addEventListener('click', () => { S.filter.cat = b.dataset.fcat || null; render(); }));
   const s = v.querySelector('#h-search');
   if (s) s.addEventListener('input', () => { S.filter.q = s.value; renderHistoryList(); });
@@ -680,38 +806,38 @@ function renderImport() {
   const fmtD = (d) => new Date(d + 'T12:00:00').toLocaleDateString('pl-PL');
   const sumOf = (rows) => rows.reduce((s, r) => s + r.amount, 0);
   const total = p.groupList.filter((g) => g.include).reduce((s, g) => s + g.rows.length, 0) + p.transfers.length + p.matched.length;
-  return `
-    <section class="card">
-      <div class="section-title"><h3>Import: ${esc(p.accounts.join(', '))}</h3><button class="link-btn" id="imp-cancel">Anuluj</button></div>
-      <div class="muted" style="font-size:13px;margin-top:6px">${fmtD(p.from)} – ${fmtD(p.to)}</div>
+  return `<div class="page">
+    <section class="panel">
+      <div class="panel-head"><h2>Import: ${esc(p.accounts.join(', '))}</h2><button class="text-btn" id="imp-cancel">Anuluj</button></div>
+      <div class="quiet" style="font-size:13px;margin-top:6px">${fmtD(p.from)} – ${fmtD(p.to)}</div>
       <div class="stats" style="grid-template-columns:repeat(2,1fr)">
         <div class="stat"><div class="k">Nowe do dodania</div><div class="v">${nNew}</div></div>
-        <div class="stat"><div class="k">Pasują do Twoich wpisów</div><div class="v income-c">${p.matched.length}</div></div>
-        <div class="stat"><div class="k">Przelewy własne / gotówka</div><div class="v muted">${p.transfers.length}</div></div>
-        <div class="stat"><div class="k">Już zaimportowane</div><div class="v muted">${p.already}</div></div>
+        <div class="stat"><div class="k">Pasują do Twoich wpisów</div><div class="v is-in">${p.matched.length}</div></div>
+        <div class="stat"><div class="k">Przelewy własne / gotówka</div><div class="v quiet">${p.transfers.length}</div></div>
+        <div class="stat"><div class="k">Już zaimportowane</div><div class="v quiet">${p.already}</div></div>
       </div>
     </section>
-    ${p.groupList.length ? `<section class="card">
-      <h3>Sklepy i odbiorcy (${p.groupList.length})</h3>
-      <p class="muted" style="margin:-4px 0 10px;font-size:13px">Kategorię wybierasz raz dla całej grupy i zapamiętuje się na przyszłość. Odznacz, czego nie chcesz importować. Grupy bez kategorii są na górze.</p>
+    ${p.groupList.length ? `<section class="panel">
+      <h2>Sklepy i odbiorcy (${p.groupList.length})</h2>
+      <p class="quiet" style="margin:-4px 0 10px;font-size:13px">Kategorię wybierasz raz dla całej grupy i zapamiętuje się na przyszłość. Odznacz, czego nie chcesz importować. Grupy bez kategorii są na górze.</p>
       ${p.groupList.map((g, i) => `
         <div class="imp-row ${g.include ? '' : 'off'}">
           <input type="checkbox" data-gi="${i}" ${g.include ? 'checked' : ''}>
           <div class="imp-main">
             <div class="imp-name">${esc(g.name)}</div>
-            <div class="imp-meta">${g.rows.length}× · <span class="${g.type === 'income' ? 'income-c' : ''}">${g.type === 'income' ? '+' : '−'}${money(sumOf(g.rows))}</span>${g.fromRule ? ' · zapamiętane' : ''}</div>
+            <div class="imp-meta">${g.rows.length}× · <span class="${g.type === 'income' ? 'is-in' : ''}">${g.type === 'income' ? '+' : '−'}${money(sumOf(g.rows))}</span>${g.fromRule ? ' · zapamiętane' : ''}</div>
             <select data-gc="${i}" class="imp-select ${g.cat ? '' : 'need'}">${opts(g.type, g.cat)}</select>
           </div>
         </div>`).join('')}
     </section>` : ''}
-    ${p.transfers.length ? `<section class="card">
-      <h3>Przelewy własne, doładowania i gotówka</h3>
-      <p class="muted" style="margin:-4px 0 6px;font-size:13px">Zapiszą się w historii, ale <b>nie liczą się</b> do wydatków ani przychodów (np. PKO ↔ Revolut, przewalutowania, bankomat). Każdą możesz potem otworzyć i zamienić na wydatek.</p>
-      <div class="muted" style="font-size:13px">${p.transfers.length} operacji</div>
+    ${p.transfers.length ? `<section class="panel">
+      <h2>Przelewy własne, doładowania i gotówka</h2>
+      <p class="quiet" style="margin:-4px 0 6px;font-size:13px">Zapiszą się w historii, ale <b>nie liczą się</b> do wydatków ani przychodów (np. PKO ↔ Revolut, przewalutowania, bankomat). Każdą możesz potem otworzyć i zamienić na wydatek.</p>
+      <div class="quiet" style="font-size:13px">${p.transfers.length} operacji</div>
     </section>` : ''}
     <div class="imp-bar">
       <button class="btn btn-primary btn-block" id="imp-go">${missing ? `Wybierz kategorię dla ${missing} grup` : `Importuj ${total} operacji`}</button>
-    </div>`;
+    </div></div>`;
 }
 
 function bindImport(v) {
