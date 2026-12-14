@@ -321,6 +321,7 @@ function byCategory(list, type = 'expense') {
 // ---------- Renderowanie ----------
 const MONTH_LOC = ['styczniu', 'lutym', 'marcu', 'kwietniu', 'maju', 'czerwcu', 'lipcu', 'sierpniu', 'wrześniu', 'październiku', 'listopadzie', 'grudniu'];
 const MONTH_SHORT = ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'];
+const MONTH_GEN = ['stycznia', 'lutego', 'marca', 'kwietnia', 'maja', 'czerwca', 'lipca', 'sierpnia', 'września', 'października', 'listopada', 'grudnia'];
 const MONTH_NOM = ['Styczeń', 'Luty', 'Marzec', 'Kwiecień', 'Maj', 'Czerwiec', 'Lipiec', 'Sierpień', 'Wrzesień', 'Październik', 'Listopad', 'Grudzień'];
 
 // Gilosz – rozeta jak zabezpieczenie na banknocie (rysowana raz)
@@ -791,7 +792,7 @@ function assetsHTML() {
     ${inv.length ? `<div class="asset-group"><p class="asset-group-head"><span>Inwestycje</span><span>${moneyNum(sumOf(inv))}</span></p>${inv.map(row).join('')}</div>` : ''}
     ${debts.length ? `<div class="asset-group"><p class="asset-group-head"><span>Do spłaty</span><span class="is-warn">−${moneyNum(debtSum)}</span></p>${debts.map((d) => `<button class="asset-row" data-rec="${d.id}">
       <span class="asset-ic">${d.emoji || '📱'}</span>
-      <span class="tx-body"><span class="tx-title">${esc(d.name)}</span><span class="tx-sub">zostało ${d.left} × ${moneyNum(d.per)} zł, do ${MONTH_NOM[+d.endsOn.slice(5) - 1].toLowerCase()} ${d.endsOn.slice(0, 4)}</span></span>
+      <span class="tx-body"><span class="tx-title">${esc(d.name)}</span><span class="tx-sub">zostało ${d.left} × ${moneyNum(d.per)} zł, do ${MONTH_GEN[+d.endsOn.slice(5) - 1]} ${d.endsOn.slice(0, 4)}</span></span>
       <span class="asset-val is-warn">−${moneyNum(d.value)}</span></button>`).join('')}</div>` : ''}
     ${!list.length ? '<p class="quiet">Zaimportuj wyciąg, żeby zobaczyć salda kont, albo dodaj pozycję ręcznie.</p>' : ''}
   </section>`;
@@ -890,7 +891,7 @@ function forecastHTML() {
   const n = new Date();
   const next = [];
   for (let i = 1; i <= 9; i++) next.push(new Date(n.getFullYear(), n.getMonth() + i, 1));
-  const ends = (r) => r.endsOn ? `do ${MONTH_NOM[+r.endsOn.slice(5) - 1].toLowerCase()} ${r.endsOn.slice(0, 4)} (zostało ${monthsLeft(r.endsOn)})` : r.every === 12 ? 'co rok' : 'bez końca';
+  const ends = (r) => r.endsOn ? `do ${MONTH_GEN[+r.endsOn.slice(5) - 1]} ${r.endsOn.slice(0, 4)} (zostało ${monthsLeft(r.endsOn)})` : r.every === 12 ? 'co rok' : 'bez końca';
   const vLabel = `${MONTH_NOM[+v.months[0].slice(5) - 1].toLowerCase()}–${MONTH_NOM[+v.months[5].slice(5) - 1].toLowerCase()}`;
 
   return `<section class="panel panel-forecast">
