@@ -210,6 +210,10 @@ onAuthStateChanged(auth, async (user) => {
     loadPrices();
     if (S.view === 'home' || S.view === 'plan') render();
   }, handleDbError));
+  S.unsub.push(onSnapshot(userCol('glowup_work'), (snap) => {
+    S.work = snap.docs.map((d) => d.data()).sort((x, y) => ((x.savedAt || '') < (y.savedAt || '') ? -1 : 1));
+    if (S.view === 'home' || S.view === 'summary') render();
+  }, () => {}));
   S.unsub.push(onSnapshot(userCol('rules'), (snap) => {
     S.rules = {};
     snap.docs.forEach((d) => { S.rules[d.id] = d.data(); });
@@ -481,6 +485,7 @@ function renderHome() {
         : '<p class="quiet">Brak operacji w tym miesiącu.</p>'}
     </section>
     </div><div class="home-col">
+    ${workHTML()}
     ${assetsHTML()}
     ${upcomingHTML()}
     ${detectedSubsHTML()}
@@ -1288,6 +1293,46 @@ function upcomingHTML() {
   </section>`;
 }
 
+// ---------- Praca w DSC (grafik zapisywany przez bota glow) ----------
+const WD_SHORT = ['nd', 'pn', 'wt', 'śr', 'cz', 'pt', 'sb'];
+function workShifts(prefix) {
+  const byDate = new Map(); // późniejszy zapis tego samego dnia nadpisuje wcześniejszy
+  (S.work || []).forEach((w) => (w.shifts || []).forEach((s) => byDate.set(s.date, s)));
+  return [...byDate.values()].filter((s) => s.date.startsWith(prefix)).sort((x, y) => (x.date < y.date ? -1 : 1));
+}
+const shiftEnded = (s, now = new Date()) => {
+  const today = isoDate(now);
+  if (s.date !== today) return s.date < today;
+  const [h, m] = s.end.split(':').map(Number), [sh] = s.start.split(':').map(Number);
+  return h > sh && now.getHours() * 60 + now.getMinutes() >= h * 60 + m;
+};
+const hrs = (list) => Math.round(list.reduce((t, s) => t + (s.hours || 0), 0) * 10) / 10;
+const hFmt = (h) => `${String(h).replace('.', ',')} h`;
+function workHTML() {
+  const shifts = workShifts(`${S.month.y}-${pad(S.month.m + 1)}`);
+  if (!shifts.length) return '';
+  const rate = S.payRate || 3150;
+  const done = shifts.filter((s) => shiftEnded(s)), left = shifts.filter((s) => !shiftEnded(s));
+  const hD = hrs(done), hL = hrs(left), hT = hrs(shifts);
+  const pay = (h) => Math.round(h * rate);
+  const row = (s) => {
+    const d = new Date(s.date + 'T12:00:00');
+    return `<div class="up-row work-row"><span class="up-day"><b>${d.getDate()}</b><i>${WD_SHORT[d.getDay()]}</i></span>
+      <span class="tx-body"><span class="tx-title">${s.start}–${s.end}</span><span class="tx-sub">${s.date === isoDate(new Date()) ? 'dziś' : MONTH_SHORT[d.getMonth()]}</span></span>
+      <span class="num up-amt">${hFmt(s.hours)}</span></div>`;
+  };
+  return `<section class="panel panel-work">
+    <div class="panel-head"><h2>💼 Praca w DSC</h2><span class="quiet small">${(rate / 100).toFixed(2).replace('.', ',')} zł/h</span></div>
+    <dl class="hero-stats work-stats">
+      <div><dt>Przepracowane</dt><dd>${hFmt(hD)}</dd><dd class="work-pay is-in">${moneyNum(pay(hD))} zł</dd></div>
+      <div><dt>Jeszcze w grafiku</dt><dd>${hFmt(hL)}</dd><dd class="work-pay">${moneyNum(pay(hL))} zł</dd></div>
+      <div><dt>Cały miesiąc</dt><dd>${hFmt(hT)}</dd><dd class="work-pay is-in">${moneyNum(pay(hT))} zł</dd></div>
+    </dl>
+    ${left.length ? `<p class="quiet small work-next">Najbliższe zmiany</p><div class="up-list">${left.slice(0, 4).map(row).join('')}</div>` : ''}
+    <p class="quiet small work-note">Szacunek z grafiku, który wysyłasz botowi. Stawkę zmienisz w Planie.</p>
+  </section>`;
+}
+
 // ---------- Wykrywanie nowych subskrypcji ----------
 const SUB_WORDS = /\b(one|prime|premium|plus|pro|subscription|abonament|membership|pass|music|tv|cloud)\b/i;
 function detectSubs() {
@@ -1490,6 +1535,18 @@ function bindExtras(v) {
 }
 
 // ---------- Podsumowanie ----------
+function workSummaryHTML(months, income) {
+  const rate = S.payRate || 3150;
+  const rows = months.map((m) => ({ m, h: hrs(workShifts(m)) })).filter((x) => x.h > 0);
+  if (!rows.length) return '';
+  const H = Math.round(rows.reduce((s, x) => s + x.h, 0) * 10) / 10, P = Math.round(H * rate);
+  return `<section class="panel">
+      <h2>💼 Praca w DSC</h2>
+      <div class="rank">${rows.map((x) => `<div class="rank-row"><span class="rank-name">${MONTH_NOM[+x.m.slice(5, 7) - 1]} ${x.m.slice(0, 4)}</span><span class="quiet">${hFmt(x.h)}</span><span class="num strong">${moneyNum(Math.round(x.h * rate))}</span></div>`).join('')}</div>
+      <p class="quiet small work-note">Razem <b class="paper">${hFmt(H)}</b> pracy, czyli ok. <b class="paper">${money(P)}</b> przy ${(rate / 100).toFixed(2).replace('.', ',')} zł/h${income ? `. To ${Math.round((P / income) * 100)}% wpływów z tego okresu` : ''}. Liczone z grafików wysłanych botowi.</p>
+    </section>`;
+}
+
 async function loadAll() {
   const snap = await getDocs(userCol('transactions'));
   S.all = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -1631,6 +1688,8 @@ function renderSummary() {
         <div class="rank">${biggest.map((t) => `<div class="rank-row"><span class="rank-name">${esc(mk(t))}<span class="quiet small"> ${fmtDay(t.date)}, ${esc(catById(t.categoryId).name)}</span></span><span class="num strong">${moneyNum(t.amount)}</span></div>`).join('')}</div>
       </section>
     </div>
+
+    ${workSummaryHTML(per.months, I)}
 
     <section class="panel">
       <h2>Warto wiedzieć</h2>

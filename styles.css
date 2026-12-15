@@ -526,3 +526,12 @@ body[data-view="plan"] .view, body[data-view="summary"] .view, body[data-view="s
 .stepper .btn { display: grid; place-items: center; text-align: center; }
 
 .tx-nec { font-size: 11px; margin-right: 6px; vertical-align: 1px; }
+
+/* ---------- Praca w DSC ---------- */
+.work-stats { border-top: 0; margin-bottom: 6px; }
+.work-stats div { padding-top: 0; }
+.work-stats dd.work-pay { font-size: 14px; font-weight: 500; margin-top: 0; color: var(--quiet); font-family: inherit; }
+.work-stats dd.work-pay.is-in { color: var(--mint); }
+.work-row { grid-template-columns: 42px minmax(0, 1fr) auto; }
+.work-next { margin: 10px 0 2px !important; }
+.work-note { margin: 10px 0 0 !important; }
