@@ -395,10 +395,12 @@ function txRow(t) {
   const title = t.merchant || t.note || c.name;
   const note = t.source === 'import' ? cleanNote(t.note) : t.note;
   const sub = t.merchant && note && note !== t.merchant ? `${c.name} — ${prettyName(note)}` : c.name;
-  const tag = t.source === 'applepay' ? 'Apple Pay' : (t.account || '');
+  const tag = t.source === 'applepay' ? 'Apple Pay' : t.source === 'bot' ? 'Bot' : (t.account || '');
+  const NEC = { 5: ['🟢', 'konieczny'], 4: ['🟢', 'potrzebny'], 3: ['🟡', 'w porządku'], 2: ['🟠', 'zachcianka'], 1: ['🔴', 'zbędny'] };
+  const nec = t.type === 'expense' && NEC[t.necessity] ? `<span class="tx-nec" title="${esc(NEC[t.necessity][1] + (t.necessityNote ? ' – ' + t.necessityNote : ''))}">${NEC[t.necessity][0]}</span>` : '';
   return `<button class="tx" data-tx="${t.id}">
     <span class="tx-ic" style="--c:${c.color}">${c.emoji}</span>
-    <span class="tx-body"><span class="tx-title">${esc(prettyName(title))}</span><span class="tx-sub">${esc(sub)}</span></span>
+    <span class="tx-body"><span class="tx-title">${nec}${esc(prettyName(title))}</span><span class="tx-sub">${esc(t.necessityNote && t.necessity <= 2 ? `${NEC[t.necessity][1]} · ${t.necessityNote}` : sub)}</span></span>
     <span class="tx-amt ${t.type === 'income' ? 'is-in' : ''}">${t.type === 'income' ? '+' : '−'}${moneyNum(t.amount)}${tag ? `<span class="tx-tag">${esc(tag)}</span>` : ''}</span>
   </button>`;
 }

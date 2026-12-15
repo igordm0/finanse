@@ -524,3 +524,5 @@ body[data-view="plan"] .view, body[data-view="summary"] .view, body[data-view="s
   .panel { padding: 20px 22px 18px; }
 }
 .stepper .btn { display: grid; place-items: center; text-align: center; }
+
+.tx-nec { font-size: 11px; margin-right: 6px; vertical-align: 1px; }
